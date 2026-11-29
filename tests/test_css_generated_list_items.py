@@ -77,3 +77,24 @@ def test_explicit_list_reset_replaces_prior_implicit_counter(wrapper):
         middle = '<div>' + middle + '</div>'
     expected = '1. Before\n7. Inner\n8. After'
     assert text(item.format('Before') + middle) == expected
+
+
+def test_menu_resets_counter_before_following_css_item():
+    item = '<span style="display:list-item;list-style:decimal">{}</span>'
+    assert text(item.format('Before') + '<menu><li>Inner</li></menu>'
+                + item.format('After')) == '1. Before\n- Inner\n2. After'
+
+
+def test_list_container_with_its_own_marker_applies_start_before_increment():
+    assert text('<ol start="5" style="display:list-item">Outer<li>Inner</li></ol>'
+                '<p style="display:list-item;list-style:decimal">After</p>') == '5. Outer\n6. Inner\n7. After'
+
+
+def test_reversed_default_includes_own_marker_but_excludes_nested_reset():
+    assert text('<ol reversed style="display:list-item">Outer<li>Inner'
+                '<ul><li>Nested</li></ul></li></ol>') == '2. Outer\n1. Inner\n- Nested'
+
+
+def test_reversed_default_counts_css_items_through_ordinary_wrappers():
+    assert text('<ol reversed><div><span style="display:list-item">One</span></div>'
+                '<li>Two</li></ol>') == '2. One\n\n1. Two'
