@@ -60,3 +60,20 @@ def test_implicit_counters_include_markerless_and_invisible_items_but_not_displa
     source += '<p style="display:none">Hidden</p>'
     source += '<p style="display:list-item;list-style:decimal">Three</p></div>'
     assert text(source) == 'One\n3. Three'
+
+
+@pytest.mark.parametrize('container', ['ol', 'ul'])
+def test_implicit_counter_continues_after_explicit_list(container):
+    marker = '1.' if container == 'ol' else '-'
+    assert text(f'<{container}><li>Inner</li></{container}>'
+                '<p style="display:list-item;list-style:decimal">After</p>') == f'{marker} Inner\n2. After'
+
+
+@pytest.mark.parametrize('wrapper', [False, True])
+def test_explicit_list_reset_replaces_prior_implicit_counter(wrapper):
+    item = '<span style="display:list-item;list-style:decimal">{}</span>'
+    middle = '<ol start="7"><li>Inner</li></ol>' + item.format('After')
+    if wrapper:
+        middle = '<div>' + middle + '</div>'
+    expected = '1. Before\n7. Inner\n8. After'
+    assert text(item.format('Before') + middle) == expected

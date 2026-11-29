@@ -492,15 +492,14 @@ class TextParser:
             return
 
         tag = node.name.lower() if node.name else ""
-        if list_counter is None:
-            # Implicit CSS counters start at their first list-item and extend
-            # to following element siblings and descendants. A counter created
-            # only inside a child must not leak into that child's parent's
-            # following siblings.
-            source = node.find_previous_sibling(True)
-            if source is None:
-                source = node.parent
-            list_counter = source.__dict__.get("_ghost_list_counter") if source is not None else None
+        # Implicit CSS counters extend to following siblings and descendants.
+        # A sibling list can reset the inherited counter. Counters created
+        # only inside a child do not leak into its parent's following siblings.
+        source = node.find_previous_sibling(True)
+        if source is not None:
+            list_counter = source.__dict__.get("_ghost_list_counter", list_counter)
+        elif list_counter is None and node.parent is not None:
+            list_counter = node.parent.__dict__.get("_ghost_list_counter")
         node._ghost_list_counter = list_counter
         fmt = dict(inherited_fmt)
         if tag == "pre":
@@ -664,6 +663,7 @@ class TextParser:
             except (TypeError, ValueError):
                 start = default_start
             counter = [start - step, step, node.get("type", "1")]
+            node._ghost_list_counter = counter
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             for child in node.children:
@@ -674,6 +674,7 @@ class TextParser:
 
         if tag == self.UNORDERED_LIST_TAG:
             counter = [0, 1, "1"]
+            node._ghost_list_counter = counter
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             for child in node.children:
