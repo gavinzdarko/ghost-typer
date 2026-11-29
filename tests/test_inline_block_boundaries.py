@@ -12,7 +12,8 @@ def text(source):
                                    'ruby', 'inline ruby', 'inline list-item', 'list-item inline flow-root',
                                    'ruby-base', 'ruby-text', 'ruby-base-container', 'ruby-text-container'])
 def test_inline_paragraphs_do_not_insert_enter_keys(display):
-    assert text(f'<p style="display:{display}">A</p><p style="display:{display}">B</p>') == 'AB'
+    expected = '- A- B' if 'list-item' in display.split() else 'AB'
+    assert text(f'<p style="display:{display}">A</p><p style="display:{display}">B</p>') == expected
 
 
 def test_inline_headings_and_pre_keep_content_without_outer_breaks():

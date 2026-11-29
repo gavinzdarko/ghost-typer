@@ -436,7 +436,7 @@ class TextParser:
                     return hint
             if node.name == "ol":
                 return "decimal"
-            if node.name == "ul":
+            if node.name in ("ul", "menu"):
                 return "disc"
             node = node.parent
         return "disc"
@@ -465,6 +465,38 @@ class TextParser:
                            "inline flow-root", "inline flex", "inline grid", "inline table", "ruby",
                            "ruby-base", "ruby-text", "ruby-base-container", "ruby-text-container"}
 
+    @classmethod
+    def _new_list_counter(cls, node: Tag) -> list[int | str]:
+        """Apply supported HTML list resets before any own CSS marker."""
+        if node.name != cls.ORDERED_LIST_TAG:
+            return [0, 1, "1"]
+        step = -1 if node.has_attr("reversed") else 1
+        default_start = 1
+        if step < 0:
+            # Count the same counter scope the walk will increment. A nested
+            # reset obscures its following siblings as well as descendants,
+            # but that scope ends when returning out of the parent wrapper.
+            default_start = int(cls._has_list_marker(node))
+            stack = [(iter(node.children), True)]
+            while stack:
+                children, in_scope = stack[-1]
+                child = next(children, None)
+                if child is None:
+                    stack.pop()
+                    continue
+                if not isinstance(child, Tag) or not in_scope:
+                    continue
+                if child.name in ("ol", "ul", "menu"):
+                    stack[-1] = (children, False)
+                    continue
+                default_start += int(cls._has_list_marker(child))
+                stack.append((iter(child.children), True))
+        try:
+            start = int(node.get("start", default_start))
+        except (TypeError, ValueError):
+            start = default_start
+        return [start - step, step, node.get("type", "1")]
+
     def _walk_node(
         self,
         node: Tag | NavigableString,
@@ -492,6 +524,18 @@ class TextParser:
             return
 
         tag = node.name.lower() if node.name else ""
+        # Implicit CSS counters extend to following siblings and descendants.
+        # A sibling list can reset the inherited counter. Counters created
+        # only inside a child do not leak into its parent's following siblings.
+        source = node.find_previous_sibling(True)
+        if source is not None:
+            list_counter = source.__dict__.get("_ghost_list_counter", list_counter)
+        elif list_counter is None and node.parent is not None:
+            list_counter = node.parent.__dict__.get("_ghost_list_counter")
+        if tag in ("ol", "ul", "menu"):
+            list_counter = self._new_list_counter(node)
+            list_context = "numbered" if tag == "ol" else "bulleted"
+        node._ghost_list_counter = list_counter
         fmt = dict(inherited_fmt)
         if tag in ("pre", "textarea"):
             # These elements' defaults override inherited whitespace modes.
@@ -556,14 +600,54 @@ class TextParser:
                 fmt.pop("preformatted", None)
                 fmt.pop("_white_space", None)
 
-        # Headings
+        # CSS list-item boxes generate markers regardless of their HTML tag.
         inline_container = self._has_inline_outer_display(node)
+        list_marker = self._has_list_marker(node)
+        if tag == self.LIST_ITEM_TAG or list_marker:
+            prefix = ""
+            if list_marker:
+                if list_counter is None:
+                    list_counter = [0, 1, "1"]
+                    node._ghost_list_counter = list_counter
+                number = 1
+                if list_counter is not None:
+                    step = list_counter[1]
+                    try:
+                        list_counter[0] = (int(node["value"]) if list_context == "numbered"
+                                           and tag == self.LIST_ITEM_TAG and node.has_attr("value")
+                                           else list_counter[0] + step)
+                    except (TypeError, ValueError):
+                        list_counter[0] += step
+                    number = list_counter[0]
+                marker_type = self._list_marker_type(node)
+                marker_codes = {"decimal": "1", "lower-alpha": "a", "upper-alpha": "A",
+                                "lower-latin": "a", "upper-latin": "A",
+                                "lower-roman": "i", "upper-roman": "I"}
+                if marker_type in marker_codes:
+                    prefix = f"{self._ordered_marker(number, marker_codes[marker_type])}. "
+                    fmt["list_type"] = "numbered"
+                    fmt["list_index"] = number
+                elif marker_type != "none":
+                    prefix = "- "
+                    fmt["list_type"] = "bulleted"
+
+            if not inline_container:
+                segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
+            if not visibility_hidden and list_marker:
+                segments.append(TextSegment(text=prefix, formatting=dict(fmt, list_prefix=True)))
+            for child in node.children:
+                self._walk_node(child, fmt, segments, list_context, list_counter)
+            if not inline_container:
+                segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
+            return
+
         # Keep specialized list/table/linebreak handling below. Ordinary inline
         # tags can acquire a block outer box through an explicit display style.
         css_block = (not inline_container and tag not in {
-            "html", "body", "[document]", "br", "hr", "ol", "ul", "li", "dl", "dt", "dd",
+            "html", "body", "[document]", "br", "hr", "ol", "ul", "menu", "li", "dl", "dt", "dd",
             "table", "thead", "tbody", "tfoot", "tr", "td", "th", "col", "colgroup", "caption",
         })
+        # Headings
         if tag in self.HEADING_TAGS and not inline_container:
             fmt["heading_level"] = int(tag[1])
             fmt["bold"] = True
@@ -606,63 +690,19 @@ class TextParser:
 
         # Lists
         if tag == self.ORDERED_LIST_TAG:
-            step = -1 if node.has_attr("reversed") else 1
-            default_start = (sum(self._has_list_marker(child) for child in node.find_all("li", recursive=False))
-                             if step < 0 else 1)
-            try:
-                start = int(node.get("start", default_start))
-            except (TypeError, ValueError):
-                start = default_start
-            counter = [start - step, step, node.get("type", "1")]
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             for child in node.children:
-                self._walk_node(child, fmt, segments, list_context="numbered", list_counter=counter)
+                self._walk_node(child, fmt, segments, list_context=list_context, list_counter=list_counter)
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             return
 
-        if tag == self.UNORDERED_LIST_TAG:
-            counter = [0, 1, "1"]
+        if tag in (self.UNORDERED_LIST_TAG, "menu"):
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             for child in node.children:
-                self._walk_node(child, fmt, segments, list_context="bulleted", list_counter=counter)
-            if not inline_container:
-                segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
-            return
-
-        if tag == self.LIST_ITEM_TAG:
-            list_marker = self._has_list_marker(node)
-            prefix = ""
-            if list_marker:
-                number = 1
-                if list_counter is not None:
-                    step = list_counter[1]
-                    try:
-                        list_counter[0] = (int(node["value"]) if list_context == "numbered" and node.has_attr("value")
-                                           else list_counter[0] + step)
-                    except (TypeError, ValueError):
-                        list_counter[0] += step
-                    number = list_counter[0]
-                marker_type = self._list_marker_type(node)
-                marker_codes = {"decimal": "1", "lower-alpha": "a", "upper-alpha": "A",
-                                "lower-latin": "a", "upper-latin": "A",
-                                "lower-roman": "i", "upper-roman": "I"}
-                if marker_type in marker_codes:
-                    prefix = f"{self._ordered_marker(number, marker_codes[marker_type])}. "
-                    fmt["list_type"] = "numbered"
-                    fmt["list_index"] = number
-                elif marker_type != "none":
-                    prefix = "- "
-                    fmt["list_type"] = "bulleted"
-
-            if not inline_container:
-                segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
-            if not visibility_hidden and list_marker:
-                segments.append(TextSegment(text=prefix, formatting=dict(fmt, list_prefix=True)))
-            for child in node.children:
-                self._walk_node(child, fmt, segments, list_context, list_counter)
+                self._walk_node(child, fmt, segments, list_context=list_context, list_counter=list_counter)
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             return
