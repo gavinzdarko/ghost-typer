@@ -473,16 +473,24 @@ class TextParser:
         step = -1 if node.has_attr("reversed") else 1
         default_start = 1
         if step < 0:
-            # Count the same implicit scope the walk will increment. Ordinary
-            # wrappers do not reset counters; nested list containers do.
+            # Count the same counter scope the walk will increment. A nested
+            # reset obscures its following siblings as well as descendants,
+            # but that scope ends when returning out of the parent wrapper.
             default_start = int(cls._has_list_marker(node))
-            stack = list(node.children)
+            stack = [(iter(node.children), True)]
             while stack:
-                child = stack.pop()
-                if not isinstance(child, Tag) or child.name in ("ol", "ul", "menu"):
+                children, in_scope = stack[-1]
+                child = next(children, None)
+                if child is None:
+                    stack.pop()
+                    continue
+                if not isinstance(child, Tag) or not in_scope:
+                    continue
+                if child.name in ("ol", "ul", "menu"):
+                    stack[-1] = (children, False)
                     continue
                 default_start += int(cls._has_list_marker(child))
-                stack.extend(child.children)
+                stack.append((iter(child.children), True))
         try:
             start = int(node.get("start", default_start))
         except (TypeError, ValueError):

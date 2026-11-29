@@ -98,3 +98,13 @@ def test_reversed_default_includes_own_marker_but_excludes_nested_reset():
 def test_reversed_default_counts_css_items_through_ordinary_wrappers():
     assert text('<ol reversed><div><span style="display:list-item">One</span></div>'
                 '<li>Two</li></ol>') == '2. One\n\n1. Two'
+
+
+@pytest.mark.parametrize('container,inner,following', [('ol', '7.', '8.'),
+    ('ul', '-', '2.'), ('menu', '-', '2.')])
+def test_reversed_count_excludes_siblings_in_a_nested_reset_scope(container, inner, following):
+    source = ('<ol reversed><li>A<div>'
+              f'<{container} start="7"><li>B</li></{container}>'
+              '<p style="display:list-item;list-style:decimal">C</p>'
+              '</div></li><li>D</li></ol>')
+    assert text(source) == f'2. A\n{inner} B\n{following} C\n\n1. D'
