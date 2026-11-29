@@ -21,7 +21,7 @@ def test_segmented_formatted_text_counts_newlines_without_counting_shortcuts():
     plan = planner._convert_ai_plan({"segments": [
         {"text": "a\n", "actions": [{"type": "type", "text": "a\n"}]},
         {"text": "\nb", "actions": [{"type": "type", "text": "\nb"}]},
-    ]}, [TextSegment("a\n", bold=True), TextSegment("\nb")])
+    ]}, [TextSegment("a\n", formatting={"bold": True}), TextSegment("\nb")])
 
     assert planner._render_actions(plan.actions) == "a\n\nb"
     assert plan.total_characters == 4
