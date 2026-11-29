@@ -89,11 +89,11 @@ class TextParser:
         # the entire parse, including fragments and custom inline elements.
         soup = BeautifulSoup(html, "html.parser", preserve_whitespace_tags={BeautifulSoup.ROOT_TAG_NAME})
 
-        # HTML ignores one line feed immediately after a PRE start tag.
+        # HTML ignores one line feed immediately after PRE/TEXTAREA starts.
         # html.parser leaves it in the DOM; do not turn source indentation
         # into an extra Enter. A comment or element first child breaks this
         # rule, and additional newlines remain actual preserved content.
-        for pre in soup.find_all("pre"):
+        for pre in soup.find_all(("pre", "textarea")):
             first = next(iter(pre.children), None)
             if type(first) is NavigableString:
                 value = re.sub(r"^(?:\r\n?|\n)", "", str(first), count=1)
@@ -493,8 +493,8 @@ class TextParser:
 
         tag = node.name.lower() if node.name else ""
         fmt = dict(inherited_fmt)
-        if tag == "pre":
-            # PRE's own default overrides a parent's inherited pre-line mode.
+        if tag in ("pre", "textarea"):
+            # These elements' defaults override inherited whitespace modes.
             # Its explicit inline white-space declaration is considered below.
             fmt["preformatted"] = True
             fmt["_white_space"] = "pre"
