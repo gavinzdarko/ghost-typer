@@ -323,13 +323,15 @@ Include {(max(1, int(word_count * self.settings.error_rate)) if self.settings.er
         if self._render_actions(actions) != intended:
             raise ValueError("AI typing plan does not reproduce the source text")
 
-        # Recount chars after fix
+        # Newlines become Enter key actions rather than TypeText content.
         total_chars = sum(
             len(a.text) for a in actions if isinstance(a, TypeText)
         ) + sum(
             len(a.correct_text) for a in actions if isinstance(a, MakeMistake)
         ) + sum(
             len(a.new_text) for a in actions if isinstance(a, Rewrite)
+        ) + sum(
+            1 for a in actions if isinstance(a, PressKey) and a.key == "enter"
         )
 
         return TypingPlan(
