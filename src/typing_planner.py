@@ -377,8 +377,10 @@ class TypingPlanner:
 
         # --- Skip all formatting — type as plain text so it inherits destination style ---
 
-        # --- Apply human errors (grammar, punctuation, spelling that stay in) ---
-        if self.settings.grammar_error_rate > 0 or self.settings.punctuation_error_rate > 0:
+        # Temporary word misspellings are independent of permanent errors.
+        if any(rate > 0 for rate in (self.settings.error_rate,
+                                    self.settings.grammar_error_rate,
+                                    self.settings.punctuation_error_rate)):
             self._check_cancelled()
             modified_text, misspellings = self._human_errors.process_text(segment.text)
             self._check_cancelled()
