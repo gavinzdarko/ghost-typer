@@ -320,6 +320,7 @@ class Orchestrator:
           row, each line within a group is a cell. A ROW_BREAK marker is
           inserted between groups.
         - Single line or lines with no blank separator: each line is one cell.
+        Nonblank cells retain their source whitespace.
         """
         raw_lines = content.text.splitlines()
 
@@ -344,7 +345,7 @@ class Orchestrator:
                             self._table_queue.append(ClipboardContent(text=_ROW_BREAK))
                         in_row_break = True
                     else:
-                        self._table_queue.append(ClipboardContent(text=line.strip()))
+                        self._table_queue.append(ClipboardContent(text=line))
                         in_row_break = False
                         items_added += 1
                 # Remove trailing row break if present
@@ -352,9 +353,8 @@ class Orchestrator:
                     self._table_queue.pop()
             elif len(raw_lines) > 1:
                 for line in raw_lines:
-                    stripped = line.strip()
-                    if stripped:
-                        self._table_queue.append(ClipboardContent(text=stripped))
+                    if line.strip():
+                        self._table_queue.append(ClipboardContent(text=line))
                         items_added += 1
             else:
                 self._table_queue.append(content)
