@@ -768,6 +768,7 @@ class Orchestrator:
                     self.notification_service.notify_error(
                         "Visual verification unavailable for this typing session"
                     )
+                    return
                 else:
                     self.state = OrchestratorState.VERIFYING
                     logger.info("Running visual verification...")
@@ -777,6 +778,7 @@ class Orchestrator:
                     logger.info("Verification: %s", result)
                     if not result.success:
                         self.notification_service.notify_error(f"Verification: {result.message}")
+                        return
 
             # ── Step 5: Notify completion ──
             if self._cancel_event.is_set():
