@@ -74,7 +74,7 @@ class TextParser:
                   "iframe", "canvas", "audio", "video"}
 
     # Regex for citation-like <sup> content: [1], [a], [1][2], [edit], etc.
-    _SUP_CITATION_RE = re.compile(r"^\s*\[[\d\w,\s]+\]\s*$")
+    _SUP_CITATION_RE = re.compile(r"^\s*(?:\[[\d\w,\s]+\]\s*)+$")
 
     def _parse_html(self, html: str) -> list[TextSegment]:
         """Parse HTML content into plain-text TextSegments.
