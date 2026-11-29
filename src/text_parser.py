@@ -556,17 +556,18 @@ class TextParser:
                 fmt.pop("preformatted", None)
                 fmt.pop("_white_space", None)
 
-        # Headings
+        # CSS list-item boxes generate markers regardless of their HTML tag.
         inline_container = self._has_inline_outer_display(node)
-        if tag == self.LIST_ITEM_TAG or self._has_list_marker(node):
-            list_marker = self._has_list_marker(node)
+        list_marker = self._has_list_marker(node)
+        if tag == self.LIST_ITEM_TAG or list_marker:
             prefix = ""
             if list_marker:
                 number = 1
                 if list_counter is not None:
                     step = list_counter[1]
                     try:
-                        list_counter[0] = (int(node["value"]) if list_context == "numbered" and tag == self.LIST_ITEM_TAG and node.has_attr("value")
+                        list_counter[0] = (int(node["value"]) if list_context == "numbered"
+                                           and tag == self.LIST_ITEM_TAG and node.has_attr("value")
                                            else list_counter[0] + step)
                     except (TypeError, ValueError):
                         list_counter[0] += step
@@ -599,6 +600,7 @@ class TextParser:
             "html", "body", "[document]", "br", "hr", "ol", "ul", "li", "dl", "dt", "dd",
             "table", "thead", "tbody", "tfoot", "tr", "td", "th", "col", "colgroup", "caption",
         })
+        # Headings
         if tag in self.HEADING_TAGS and not inline_container:
             fmt["heading_level"] = int(tag[1])
             fmt["bold"] = True
