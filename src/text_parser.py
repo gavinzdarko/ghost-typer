@@ -492,6 +492,16 @@ class TextParser:
             return
 
         tag = node.name.lower() if node.name else ""
+        if list_counter is None:
+            # Implicit CSS counters start at their first list-item and extend
+            # to following element siblings and descendants. A counter created
+            # only inside a child must not leak into that child's parent's
+            # following siblings.
+            source = node.find_previous_sibling(True)
+            if source is None:
+                source = node.parent
+            list_counter = source.__dict__.get("_ghost_list_counter") if source is not None else None
+        node._ghost_list_counter = list_counter
         fmt = dict(inherited_fmt)
         if tag == "pre":
             # PRE's own default overrides a parent's inherited pre-line mode.
@@ -562,6 +572,9 @@ class TextParser:
         if tag == self.LIST_ITEM_TAG or list_marker:
             prefix = ""
             if list_marker:
+                if list_counter is None:
+                    list_counter = [0, 1, "1"]
+                    node._ghost_list_counter = list_counter
                 number = 1
                 if list_counter is not None:
                     step = list_counter[1]

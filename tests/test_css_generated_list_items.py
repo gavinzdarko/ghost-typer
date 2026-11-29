@@ -33,3 +33,30 @@ def test_css_items_honor_marker_suppression_visibility_and_nested_lists():
 def test_reversed_container_counts_css_items_without_value_hints_on_non_li():
     assert text('<ol reversed><span style="display:list-item">One</span>'
                 '<li>Two</li></ol>') == '2. One\n1. Two'
+
+
+@pytest.mark.parametrize('marker,first,second', [('decimal', '1', '2'),
+    ('lower-alpha', 'a', 'b'), ('upper-roman', 'I', 'II')])
+def test_implicit_counters_advance_across_siblings_without_html_list(marker, first, second):
+    item = f'<p style="display:list-item;list-style:{marker}">{{}}</p>'
+    assert text('<div>' + item.format('One') + item.format('Two') + '</div>') == f'{first}. One\n{second}. Two'
+
+
+def test_implicit_counter_scope_does_not_leak_out_of_its_parent():
+    item = '<span style="display:list-item;list-style:decimal">{}</span>'
+    group = '<div>' + item.format('One') + item.format('Two') + '</div>'
+    assert text(group + group) == '1. One\n2. Two\n\n1. One\n2. Two'
+
+
+def test_implicit_counter_inherits_through_intervening_siblings_and_descendants():
+    item = '<span style="display:list-item;list-style:decimal">{}</span>'
+    source = item.format('One') + '<div>Between' + item.format('Two') + '</div>' + item.format('Three')
+    assert text(source) == '1. One\nBetween\n2. Two\n\n3. Three'
+
+
+def test_implicit_counters_include_markerless_and_invisible_items_but_not_display_none():
+    source = '<div><p style="display:list-item;list-style:none">One</p>'
+    source += '<p style="display:list-item;visibility:hidden">Two</p>'
+    source += '<p style="display:none">Hidden</p>'
+    source += '<p style="display:list-item;list-style:decimal">Three</p></div>'
+    assert text(source) == 'One\n3. Three'
