@@ -558,6 +558,41 @@ class TextParser:
 
         # Headings
         inline_container = self._has_inline_outer_display(node)
+        if tag == self.LIST_ITEM_TAG or self._has_list_marker(node):
+            list_marker = self._has_list_marker(node)
+            prefix = ""
+            if list_marker:
+                number = 1
+                if list_counter is not None:
+                    step = list_counter[1]
+                    try:
+                        list_counter[0] = (int(node["value"]) if list_context == "numbered" and tag == self.LIST_ITEM_TAG and node.has_attr("value")
+                                           else list_counter[0] + step)
+                    except (TypeError, ValueError):
+                        list_counter[0] += step
+                    number = list_counter[0]
+                marker_type = self._list_marker_type(node)
+                marker_codes = {"decimal": "1", "lower-alpha": "a", "upper-alpha": "A",
+                                "lower-latin": "a", "upper-latin": "A",
+                                "lower-roman": "i", "upper-roman": "I"}
+                if marker_type in marker_codes:
+                    prefix = f"{self._ordered_marker(number, marker_codes[marker_type])}. "
+                    fmt["list_type"] = "numbered"
+                    fmt["list_index"] = number
+                elif marker_type != "none":
+                    prefix = "- "
+                    fmt["list_type"] = "bulleted"
+
+            if not inline_container:
+                segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
+            if not visibility_hidden and list_marker:
+                segments.append(TextSegment(text=prefix, formatting=dict(fmt, list_prefix=True)))
+            for child in node.children:
+                self._walk_node(child, fmt, segments, list_context, list_counter)
+            if not inline_container:
+                segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
+            return
+
         # Keep specialized list/table/linebreak handling below. Ordinary inline
         # tags can acquire a block outer box through an explicit display style.
         css_block = (not inline_container and tag not in {
@@ -607,7 +642,7 @@ class TextParser:
         # Lists
         if tag == self.ORDERED_LIST_TAG:
             step = -1 if node.has_attr("reversed") else 1
-            default_start = (sum(self._has_list_marker(child) for child in node.find_all("li", recursive=False))
+            default_start = (sum(self._has_list_marker(child) for child in node.find_all(True, recursive=False))
                              if step < 0 else 1)
             try:
                 start = int(node.get("start", default_start))
@@ -628,41 +663,6 @@ class TextParser:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             for child in node.children:
                 self._walk_node(child, fmt, segments, list_context="bulleted", list_counter=counter)
-            if not inline_container:
-                segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
-            return
-
-        if tag == self.LIST_ITEM_TAG:
-            list_marker = self._has_list_marker(node)
-            prefix = ""
-            if list_marker:
-                number = 1
-                if list_counter is not None:
-                    step = list_counter[1]
-                    try:
-                        list_counter[0] = (int(node["value"]) if list_context == "numbered" and node.has_attr("value")
-                                           else list_counter[0] + step)
-                    except (TypeError, ValueError):
-                        list_counter[0] += step
-                    number = list_counter[0]
-                marker_type = self._list_marker_type(node)
-                marker_codes = {"decimal": "1", "lower-alpha": "a", "upper-alpha": "A",
-                                "lower-latin": "a", "upper-latin": "A",
-                                "lower-roman": "i", "upper-roman": "I"}
-                if marker_type in marker_codes:
-                    prefix = f"{self._ordered_marker(number, marker_codes[marker_type])}. "
-                    fmt["list_type"] = "numbered"
-                    fmt["list_index"] = number
-                elif marker_type != "none":
-                    prefix = "- "
-                    fmt["list_type"] = "bulleted"
-
-            if not inline_container:
-                segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
-            if not visibility_hidden and list_marker:
-                segments.append(TextSegment(text=prefix, formatting=dict(fmt, list_prefix=True)))
-            for child in node.children:
-                self._walk_node(child, fmt, segments, list_context, list_counter)
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             return
