@@ -1,0 +1,43 @@
+"""Textarea values contain literal markup, with character references decoded once."""
+import pytest
+from src.text_parser import TextParser
+from html.parser import HTMLParser
+
+
+@pytest.fixture(autouse=True, params=[False, True], ids=["native", "legacy-tokenizer"])
+def tokenizer_version(request, monkeypatch):
+    if request.param:
+        monkeypatch.setattr(HTMLParser, "RCDATA_CONTENT_ELEMENTS", (), raising=False)
+
+
+def text(source):
+    return ''.join(segment.text for segment in TextParser().parse(source, is_html=True))
+
+
+@pytest.mark.parametrize('value,expected', [
+    ('one <b>two</b> &amp; three', 'one <b>two</b> & three'),
+    ('<!--secret-->alpha', '<!--secret-->alpha'),
+    ('<script>private()</script>safe', '<script>private()</script>safe'),
+    ('<style>.x{display:none}</style>', '<style>.x{display:none}</style>'),
+    ('<span hidden>literal</span>', '<span hidden>literal</span>'),
+    ('<B data-x="&amp;">bold</B><br/>', '<B data-x="&">bold</B><br/>'),
+    ('&lt;b&gt;&amp;lt;b&amp;gt;', '<b>&lt;b&gt;'),
+    ('<textarea>nested-looking', '<textarea>nested-looking'),
+    ('\n<!--first-->\n  value', '<!--first-->\n  value'),
+])
+def test_textarea_literal_content_survives_cleanup(value, expected):
+    assert text('<textarea>' + value + '</TeXtArEa>') == expected
+
+
+def test_textarea_attributes_and_surrounding_markup_still_work():
+    assert text('<p>before</p><textarea title="a > b">x <i>y</i></textarea><p>after</p>') == 'before\n\nx <i>y</i>\nafter'
+    assert text('<textarea hidden><script>hidden</script></textarea><p>visible</p>') == 'visible'
+
+
+def test_textarea_at_end_of_fragment_keeps_unclosed_literal_content():
+    assert text('<textarea>one <b>two &amp; three') == 'one <b>two & three'
+
+
+def test_textarea_looking_text_in_comments_and_scripts_is_not_rewritten():
+    assert text('<!--<textarea>--><p>one</p><script>"<textarea>"</script><p>two</p>') == 'one\n\ntwo'
+    assert text('<pre><b>bold</b>\nvalue</pre>') == 'bold\nvalue'

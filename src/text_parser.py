@@ -5,6 +5,7 @@ Parses HTML/rich text clipboard content into TextSegment objects with formatting
 from __future__ import annotations
 
 import logging
+from html.parser import HTMLParser
 import re
 from typing import Optional
 
@@ -13,6 +14,45 @@ from bs4 import BeautifulSoup, Comment, Declaration, Doctype, NavigableString, P
 from .models import TextSegment
 
 logger = logging.getLogger(__name__)
+
+
+class _TextareaProtector(HTMLParser):
+    """Protect literal textarea markup on Python versions lacking RCDATA support.
+
+    Use the tokenizer so comments, quoted attributes and script data cannot
+    accidentally introduce a textarea. Leave character references untouched:
+    BeautifulSoup must decode them exactly once when reading the escaped text.
+    """
+
+    CDATA_CONTENT_ELEMENTS = tuple(dict.fromkeys(
+        (*HTMLParser.CDATA_CONTENT_ELEMENTS, "textarea", "title")
+    ))
+
+    def __init__(self, source: str):
+        super().__init__(convert_charrefs=False)
+        self.source = source
+        self.line_starts = [0] + [m.end() for m in re.finditer("\n", source)]
+        self.replacements = []
+
+    def handle_data(self, data: str) -> None:
+        if self.cdata_elem == "textarea" and "<" in data:
+            line, column = self.getpos()
+            start = self.line_starts[line - 1] + column
+            self.replacements.append((start, start + len(data), data.replace("<", "&lt;")))
+
+    def protect(self) -> str:
+        self.feed(self.source)
+        self.close()
+        # Older HTMLParser releases leave an unclosed raw-text body buffered.
+        if self.cdata_elem == "textarea" and self.rawdata:
+            self.handle_data(self.rawdata)
+        pieces = []
+        end = 0
+        for start, stop, replacement in self.replacements:
+            pieces.extend((self.source[end:start], replacement))
+            end = stop
+        pieces.append(self.source[end:])
+        return "".join(pieces)
 
 
 class TextParser:
@@ -87,6 +127,8 @@ class TextParser:
         # descendants with one space/newline before inherited white-space:
         # pre/pre-wrap can preserve them. The document root stays open for
         # the entire parse, including fragments and custom inline elements.
+        if "textarea" not in getattr(HTMLParser, "RCDATA_CONTENT_ELEMENTS", ()):
+            html = _TextareaProtector(html).protect()
         soup = BeautifulSoup(html, "html.parser", preserve_whitespace_tags={BeautifulSoup.ROOT_TAG_NAME})
 
         # HTML ignores one line feed immediately after PRE/TEXTAREA starts.
