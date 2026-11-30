@@ -15,7 +15,8 @@ concurrency:
 
 jobs:
   regression:
-    runs-on: macos-15
+    # Keep the standard macOS pool explicit; the arm64 default can exhaust capacity.
+    runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
