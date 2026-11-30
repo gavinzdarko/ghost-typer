@@ -79,7 +79,15 @@ def _split_after_separators(text: str, punctuation: str) -> list[str]:
     """Keep complete whitespace runs with their preceding sentence or phrase."""
     result = []
     start = 0
-    for match in re.finditer(r"[" + re.escape(punctuation) + r"][^\S\n]+(?=\S)", text):
+    closers = r"[\"'”’»\)\]\}]*" if punctuation == ".!?" else ""
+    pattern = r"[" + re.escape(punctuation) + "]" + closers + r"[^\S\n]+(?=\S)"
+    for match in re.finditer(pattern, text):
+        # A lowercase attribution continues the same quoted sentence:
+        # '"Stop!" he said.' It should not get a sentence pause in the middle.
+        if closers and text[match.end()].islower():
+            ending = match.group().rstrip()
+            if ending[-1] not in punctuation:
+                continue
         result.append(text[start:match.end()])
         start = match.end()
     result.append(text[start:])
