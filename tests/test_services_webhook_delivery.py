@@ -8,7 +8,7 @@ from src.notification_service import NotificationService
 def operation(url):
     service = NotificationService(url)
     operations = []
-    service._enqueue = operations.append
+    service._enqueue = lambda operation, **kwargs: operations.append(operation)
     service._send_webhook("title", "message")
     return operations[0]
 

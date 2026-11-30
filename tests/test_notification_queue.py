@@ -24,7 +24,7 @@ def test_native_delivery_returns_while_subprocess_is_blocked():
 def test_webhook_uses_enqueued_destination_and_does_not_log_secrets(caplog):
     service = NotificationService('https://example.test/secret-token')
     operations = []
-    service._enqueue = operations.append
+    service._enqueue = lambda operation, **kwargs: operations.append(operation)
     service._send_webhook('title', 'message')
     service.webhook_url = 'https://example.test/new-destination'
     with patch('src.notification_service.requests.post') as post:
@@ -38,7 +38,7 @@ def test_failed_webhook_does_not_log_credential_bearing_exception(caplog):
     secret_url = 'https://user:password@example.test/secret-token?key=private-key'
     service = NotificationService(secret_url)
     operations = []
-    service._enqueue = operations.append
+    service._enqueue = lambda operation, **kwargs: operations.append(operation)
     service._send_webhook('title', 'message')
     with patch('src.notification_service.requests.post',
                side_effect=requests.ConnectionError('Failed to connect to ' + secret_url)):
