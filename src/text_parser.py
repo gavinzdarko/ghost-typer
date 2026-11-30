@@ -78,6 +78,8 @@ class _TextareaProtector(HTMLParser):
                     attribute_name = False
             elif char == "=" and attribute_name:
                 before_value = True
+            elif char == "/":
+                attribute_name = False
             elif char not in "\t\n\f\r /":
                 # An equals sign at the start is an invalid attribute name,
                 # not a value delimiter. Its following quote stays literal.

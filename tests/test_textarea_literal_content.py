@@ -55,3 +55,8 @@ def test_space_after_end_tag_slash_is_literal_text_not_a_textarea_close():
 
 def test_malformed_equals_attribute_does_not_consume_text_after_the_closing_tag():
     assert text('<textarea>one</textarea =">">after') == 'one">after'
+
+
+@pytest.mark.parametrize('closing', ['</textarea a/=" >">', '</textarea a/ =" >">'])
+def test_slash_ends_the_attribute_name_before_a_malformed_equals_name(closing):
+    assert text('<textarea>one' + closing + 'after') == 'one">after'
