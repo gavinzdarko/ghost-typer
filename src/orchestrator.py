@@ -489,6 +489,12 @@ class Orchestrator:
                 segments = self.text_parser.parse(entry.content, is_html=entry.is_html)
                 if not any(segment.text.strip() for segment in segments):
                     raise ValueError("Table item did not contain typable text")
+                if any("\t" in segment.text for segment in segments):
+                    # Native TAB navigates to a different cell. Preflight every
+                    # item before touching the target so the whole queue survives.
+                    raise ValueError(
+                        "Table cells cannot contain TAB characters; replace tabs with spaces before retrying"
+                    )
                 cell_plan = self.fallback_planner.plan(
                     segments, simple=True, cancelled=self._cancel_event.is_set)
                 word_count = sum(len(seg.text.split()) for seg in segments if seg.text.strip())
