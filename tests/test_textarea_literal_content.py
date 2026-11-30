@@ -41,3 +41,12 @@ def test_textarea_at_end_of_fragment_keeps_unclosed_literal_content():
 def test_textarea_looking_text_in_comments_and_scripts_is_not_rewritten():
     assert text('<!--<textarea>--><p>one</p><script>"<textarea>"</script><p>two</p>') == 'one\n\ntwo'
     assert text('<pre><b>bold</b>\nvalue</pre>') == 'bold\nvalue'
+
+
+@pytest.mark.parametrize('closing', ['</textarea x>', '</textarea/>', '</TEXTAREA x=">">'])
+def test_rcdata_closing_tags_do_not_swallow_following_markup(closing):
+    assert text('<textarea>one <b>two</b>' + closing + '<p>after</p>') == 'one <b>two</b>\nafter'
+
+
+def test_space_after_end_tag_slash_is_literal_text_not_a_textarea_close():
+    assert text('<textarea>one</ textarea><b>two</b></textarea>') == 'one</ textarea><b>two</b>'

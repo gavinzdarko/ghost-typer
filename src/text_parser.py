@@ -34,6 +34,48 @@ class _TextareaProtector(HTMLParser):
         self.line_starts = [0] + [m.end() for m in re.finditer("\n", source)]
         self.replacements = []
 
+    def set_cdata_mode(self, elem, *args, **kwargs):
+        if elem != "textarea":
+            return super().set_cdata_mode(elem, *args, **kwargs)
+        self.cdata_elem = elem
+        self.interesting = re.compile(r"</textarea(?=[\t\n\f\r />])", re.I | re.ASCII)
+
+    def parse_endtag(self, i):
+        if self.cdata_elem != "textarea":
+            return super().parse_endtag(i)
+        # Older tokenizers recognize only bare CDATA closing tags. RCDATA
+        # also ends on tags with ignored attributes or a self-closing slash.
+        # Canonicalize the closing token so BeautifulSoup's older tokenizer
+        # can close the element too. A > inside a quoted value is not its end.
+        quote = None
+        before_value = unquoted = False
+        for end in range(i + len("</textarea"), len(self.rawdata)):
+            char = self.rawdata[end]
+            if quote:
+                if char == quote:
+                    quote = None
+                continue
+            if before_value:
+                if char in "\t\n\f\r ":
+                    continue
+                before_value = False
+                if char in "\"'":
+                    quote = char
+                    continue
+                unquoted = True
+            if char == ">":
+                line, column = self.getpos()
+                start = self.line_starts[line - 1] + column
+                self.replacements.append((start, start + end + 1 - i, "</textarea>"))
+                self.clear_cdata_mode()
+                return end + 1
+            if unquoted:
+                if char in "\t\n\f\r ":
+                    unquoted = False
+            elif char == "=":
+                before_value = True
+        return -1
+
     def handle_data(self, data: str) -> None:
         if self.cdata_elem == "textarea" and "<" in data:
             line, column = self.getpos()
