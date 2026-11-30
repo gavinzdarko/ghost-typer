@@ -465,6 +465,20 @@ class TextParser:
                            "inline flow-root", "inline flex", "inline grid", "inline table", "ruby",
                            "ruby-base", "ruby-text", "ruby-base-container", "ruby-text-container"}
 
+    @staticmethod
+    def _html_integer(value, default: int) -> int:
+        """Parse the signed ASCII integer prefix required by HTML attributes."""
+        if value is None:
+            return default
+        match = re.match(r"[\t\n\f\r ]*([+-]?[0-9]+)", str(value))
+        if match is None:
+            return default
+        try:
+            return int(match.group(1))
+        except ValueError:
+            # Retain the fallback for inputs exceeding Python's digit limit.
+            return default
+
     @classmethod
     def _new_list_counter(cls, node: Tag) -> list[int | str]:
         """Apply supported HTML list resets before any own CSS marker."""
@@ -491,10 +505,7 @@ class TextParser:
                     continue
                 default_start += int(cls._has_list_marker(child))
                 stack.append((iter(child.children), True))
-        try:
-            start = int(node.get("start", default_start))
-        except (TypeError, ValueError):
-            start = default_start
+        start = cls._html_integer(node.get("start"), default_start)
         return [start - step, step, node.get("type", "1")]
 
     def _walk_node(
@@ -612,12 +623,10 @@ class TextParser:
                 number = 1
                 if list_counter is not None:
                     step = list_counter[1]
-                    try:
-                        list_counter[0] = (int(node["value"]) if list_context == "numbered"
-                                           and tag == self.LIST_ITEM_TAG and node.has_attr("value")
-                                           else list_counter[0] + step)
-                    except (TypeError, ValueError):
-                        list_counter[0] += step
+                    next_number = list_counter[0] + step
+                    list_counter[0] = (self._html_integer(node.get("value"), next_number)
+                                       if list_context == "numbered" and tag == self.LIST_ITEM_TAG
+                                       else next_number)
                     number = list_counter[0]
                 marker_type = self._list_marker_type(node)
                 marker_codes = {"decimal": "1", "lower-alpha": "a", "upper-alpha": "A",
