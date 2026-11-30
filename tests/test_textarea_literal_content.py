@@ -50,3 +50,8 @@ def test_rcdata_closing_tags_do_not_swallow_following_markup(closing):
 
 def test_space_after_end_tag_slash_is_literal_text_not_a_textarea_close():
     assert text('<textarea>one</ textarea><b>two</b></textarea>') == 'one</ textarea><b>two</b>'
+
+
+
+def test_malformed_equals_attribute_does_not_consume_text_after_the_closing_tag():
+    assert text('<textarea>one</textarea =">">after') == 'one">after'

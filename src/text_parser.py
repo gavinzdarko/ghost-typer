@@ -49,16 +49,19 @@ class _TextareaProtector(HTMLParser):
         # can close the element too. A > inside a quoted value is not its end.
         quote = None
         before_value = unquoted = False
+        attribute_name = False
         for end in range(i + len("</textarea"), len(self.rawdata)):
             char = self.rawdata[end]
             if quote:
                 if char == quote:
                     quote = None
+                    attribute_name = False
                 continue
             if before_value:
                 if char in "\t\n\f\r ":
                     continue
                 before_value = False
+                attribute_name = False
                 if char in "\"'":
                     quote = char
                     continue
@@ -72,8 +75,13 @@ class _TextareaProtector(HTMLParser):
             if unquoted:
                 if char in "\t\n\f\r ":
                     unquoted = False
-            elif char == "=":
+                    attribute_name = False
+            elif char == "=" and attribute_name:
                 before_value = True
+            elif char not in "\t\n\f\r /":
+                # An equals sign at the start is an invalid attribute name,
+                # not a value delimiter. Its following quote stays literal.
+                attribute_name = True
         return -1
 
     def handle_data(self, data: str) -> None:
