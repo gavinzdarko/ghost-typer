@@ -60,3 +60,10 @@ def test_malformed_equals_attribute_does_not_consume_text_after_the_closing_tag(
 @pytest.mark.parametrize('closing', ['</textarea a/=" >">', '</textarea a/ =" >">'])
 def test_slash_ends_the_attribute_name_before_a_malformed_equals_name(closing):
     assert text('<textarea>one' + closing + 'after') == 'one">after'
+
+
+@pytest.mark.parametrize('tag', ['title', 'script', 'style'])
+@pytest.mark.parametrize('closing', [' x>', '/>'])
+def test_raw_text_closing_tags_before_a_textarea_do_not_hide_its_literal_value(tag, closing):
+    source = f'<{tag}>hidden</{tag}{closing}<textarea>one <b>two</b></textarea>'
+    assert text(source) == 'one <b>two</b>'

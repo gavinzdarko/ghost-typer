@@ -35,14 +35,17 @@ class _TextareaProtector(HTMLParser):
         self.replacements = []
 
     def set_cdata_mode(self, elem, *args, **kwargs):
-        if elem != "textarea":
+        if elem == "plaintext":
             return super().set_cdata_mode(elem, *args, **kwargs)
         self.cdata_elem = elem
-        self.interesting = re.compile(r"</textarea(?=[\t\n\f\r />])", re.I | re.ASCII)
+        self.interesting = re.compile(
+            r"</" + re.escape(elem) + r"(?=[\t\n\f\r />])", re.I | re.ASCII
+        )
 
     def parse_endtag(self, i):
-        if self.cdata_elem != "textarea":
+        if self.cdata_elem is None or self.cdata_elem == "plaintext":
             return super().parse_endtag(i)
+        elem = self.cdata_elem
         # Older tokenizers recognize only bare CDATA closing tags. RCDATA
         # also ends on tags with ignored attributes or a self-closing slash.
         # Canonicalize the closing token so BeautifulSoup's older tokenizer
@@ -50,7 +53,7 @@ class _TextareaProtector(HTMLParser):
         quote = None
         before_value = unquoted = False
         attribute_name = False
-        for end in range(i + len("</textarea"), len(self.rawdata)):
+        for end in range(i + len(elem) + 2, len(self.rawdata)):
             char = self.rawdata[end]
             if quote:
                 if char == quote:
@@ -69,7 +72,7 @@ class _TextareaProtector(HTMLParser):
             if char == ">":
                 line, column = self.getpos()
                 start = self.line_starts[line - 1] + column
-                self.replacements.append((start, start + end + 1 - i, "</textarea>"))
+                self.replacements.append((start, start + end + 1 - i, f"</{elem}>"))
                 self.clear_cdata_mode()
                 return end + 1
             if unquoted:
