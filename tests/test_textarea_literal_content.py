@@ -67,3 +67,16 @@ def test_slash_ends_the_attribute_name_before_a_malformed_equals_name(closing):
 def test_raw_text_closing_tags_before_a_textarea_do_not_hide_its_literal_value(tag, closing):
     source = f'<{tag}>hidden</{tag}{closing}<textarea>one <b>two</b></textarea>'
     assert text(source) == 'one <b>two</b>'
+
+
+@pytest.mark.parametrize('closing', ['>', ' x>', '/>', ' a="x>y">'])
+def test_fake_textarea_inside_iframe_cannot_swallow_following_visible_content(closing):
+    source = '<iframe>"<textarea>"</iframe' + closing + '<p>visible</p>'
+    assert text(source) == 'visible'
+
+
+@pytest.mark.parametrize('tag', ['iframe', 'xmp', 'noembed', 'noframes'])
+@pytest.mark.parametrize('closing', ['>', ' x>', '/>', ' a="x>y">'])
+def test_raw_text_context_cannot_hide_a_later_real_textarea(tag, closing):
+    source = f'<{tag}><textarea>fake</{tag}{closing}<textarea>one <b>two</b></textarea><p>after</p>'
+    assert text(source).endswith('one <b>two</b>\nafter')

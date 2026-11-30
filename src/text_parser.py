@@ -25,7 +25,8 @@ class _TextareaProtector(HTMLParser):
     """
 
     CDATA_CONTENT_ELEMENTS = tuple(dict.fromkeys(
-        (*HTMLParser.CDATA_CONTENT_ELEMENTS, "textarea", "title")
+        (*HTMLParser.CDATA_CONTENT_ELEMENTS, "xmp", "iframe", "noembed", "noframes",
+         "textarea", "title")
     ))
 
     def __init__(self, source: str):
