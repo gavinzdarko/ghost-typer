@@ -473,11 +473,14 @@ class TextParser:
         match = re.match(r"[\t\n\f\r ]*([+-]?[0-9]+)", str(value))
         if match is None:
             return default
-        try:
-            return int(match.group(1))
-        except ValueError:
-            # Retain the fallback for inputs exceeding Python's digit limit.
+        token = match.group(1)
+        digits = token.lstrip("+-").lstrip("0") or "0"
+        # Avoid huge generated markers and later counter/formatting overflow.
+        # This resource limit is independent of Python's configurable int cap.
+        if len(digits) > 64:
             return default
+        number = int(digits)
+        return -number if token.startswith("-") else number
 
     @classmethod
     def _new_list_counter(cls, node: Tag) -> list[int | str]:
