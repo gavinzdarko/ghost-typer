@@ -28,28 +28,37 @@ class NotificationService:
         self._pending = queue.Queue(maxsize=32)
         self._worker_lock = threading.Lock()
         self._worker = None
+        self._webhook_pending = queue.Queue(maxsize=32)
+        self._webhook_worker = None
 
-    def _enqueue(self, operation) -> None:
+    def _enqueue(self, operation, *, webhook: bool = False) -> None:
         """Bound notification work and keep subprocess/network waits off UI threads."""
+        pending = self._webhook_pending if webhook else self._pending
+        worker_name = "_webhook_worker" if webhook else "_worker"
         try:
-            self._pending.put_nowait(operation)
+            pending.put_nowait(operation)
         except queue.Full:
             logger.warning("Notification queue full; dropping notification")
             return
         with self._worker_lock:
-            if self._worker is None or not self._worker.is_alive():
-                self._worker = threading.Thread(target=self._drain, daemon=True, name="Notifications")
-                self._worker.start()
+            worker = getattr(self, worker_name)
+            if worker is None or not worker.is_alive():
+                worker = threading.Thread(
+                    target=self._drain, args=(pending,), daemon=True,
+                    name="WebhookNotifications" if webhook else "Notifications",
+                )
+                setattr(self, worker_name, worker)
+                worker.start()
 
-    def _drain(self) -> None:
+    def _drain(self, pending) -> None:
         while True:
-            operation = self._pending.get()
+            operation = pending.get()
             try:
                 operation()
             except Exception:
                 logger.exception("Notification delivery failed")
             finally:
-                self._pending.task_done()
+                pending.task_done()
 
     def update_settings(self, webhook_url: Optional[str] = None, sound_enabled: bool = True) -> None:
         """Update notification settings."""
@@ -173,7 +182,7 @@ class NotificationService:
                 # including webhook tokens, credentials, and query secrets.
                 logger.warning("Failed to send webhook notification (%s)", type(exc).__name__)
 
-        self._enqueue(_do_send)
+        self._enqueue(_do_send, webhook=True)
 
     @staticmethod
     def _escape_applescript(text: str) -> str:
