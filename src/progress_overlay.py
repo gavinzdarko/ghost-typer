@@ -176,7 +176,7 @@ class ProgressOverlay:
             self._bar_view = None
             self._label = None
 
-    def update(self, chars_typed: int, total_chars: int, start_time: float = 0.0, estimated_total: float = 0.0) -> None:
+    def update(self, chars_typed: int, total_chars: int, start_time: float = 0.0, estimated_total: float = 0.0, *, paused_seconds: float | None = None) -> None:
         """Update progress bar and ETA estimate. Called from progress callback."""
         if not self._window or not self._bar_view or not self._label:
             return
@@ -185,8 +185,15 @@ class ProgressOverlay:
             return
 
         # Store start_time for the tick timer
-        if start_time > 0 and self._start_time <= 0:
+        if start_time > 0 and self._start_time != start_time:
             self._start_time = start_time
+            self._locked_total_time = 0.0
+            self._last_eta_str = ""
+            self._paused_seconds = 0.0
+        if paused_seconds is not None:
+            # State callbacks see pauses even when queued GUI transitions were
+            # superseded. Their active-time accounting owns this session.
+            self._paused_seconds = max(0.0, paused_seconds)
 
         # Use upfront estimate if we don't have a better one yet
         if estimated_total > 0 and self._locked_total_time <= 0:
