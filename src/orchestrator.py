@@ -217,6 +217,9 @@ class Orchestrator:
         with self._session_lock:
             simulator = KeystrokeSimulator()
             self._simulator = simulator
+            # Publish the session clock before state callbacks can observe an
+            # initially paused simulator or record a pause interval.
+            self._typing_start_time = time.time()
             if getattr(self, "_menu_open", False):
                 simulator.pause()
                 self.state = OrchestratorState.PAUSED
@@ -509,7 +512,6 @@ class Orchestrator:
             simulator = self._activate_simulator()
             engine = TypingEngine(self._settings, profile=self._profile)
 
-            self._typing_start_time = time.time()
             self._total_chars = sum(self._count_typed_chars(entry[2].actions) for entry in type_queue)
             self._chars_typed = 0
             chars_per_sec = ((self._settings.wpm or 60) * 5.0) / 60.0
@@ -741,7 +743,6 @@ class Orchestrator:
             # drafts in rewrites, corrections in mistakes, proofreading fixes)
             self._total_chars = self._count_typed_chars(plan.actions)
             self._chars_typed = 0
-            self._typing_start_time = time.time()
 
             # Calculate upfront ETA so the user knows immediately how long it'll take.
             # Average word = 5 chars; WPM → chars per second, plus overhead for

@@ -10,6 +10,7 @@ import logging
 import os
 import queue
 import threading
+import time
 from urllib.parse import urlsplit
 from typing import Optional
 
@@ -89,6 +90,7 @@ class GhostTyperApp(rumps.App):
 
         self._state_effects_lock = threading.Lock()
         self._state_effects_revision = -1
+        self._progress_session = None
         self.orchestrator = orchestrator
         self.orchestrator.on_state_change = self._on_state_change
         self.orchestrator.on_progress = self._on_progress
@@ -609,6 +611,7 @@ class GhostTyperApp(rumps.App):
             if new_state != state or revision <= self._state_effects_revision:
                 return
             self._state_effects_revision = revision
+            self._remember_progress_state(new_state)
             if new_state == OrchestratorState.TYPING:
                 self._hotkey_listener.suppress()
             elif new_state in (OrchestratorState.IDLE, OrchestratorState.PAUSED):
@@ -644,6 +647,7 @@ class GhostTyperApp(rumps.App):
                 self._cancel_item.set_callback(self._cancel)
                 self._start_animation()
                 self._progress_overlay.show()
+                self._deliver_progress()
 
             elif new_state == OrchestratorState.VERIFYING:
                 self._status_item.title = "Status: Verifying..."
@@ -662,30 +666,74 @@ class GhostTyperApp(rumps.App):
 
         self._run_on_main(_update_gui)
 
+    def _remember_progress_state(self, state: OrchestratorState) -> None:
+        """Record session ownership and pauses before GUI work can be delayed.
+
+        The caller owns _state_effects_lock. A simulator is unique to a session;
+        its clock is published before its first TYPING/PAUSED transition.
+        """
+        if state == OrchestratorState.IDLE:
+            self._progress_session = None
+            return
+        simulator = self.orchestrator._simulator
+        if simulator is None or state not in (OrchestratorState.TYPING, OrchestratorState.PAUSED):
+            return
+        progress = self._progress_session
+        if progress is None or progress["simulator"] is not simulator:
+            progress = self._progress_session = {
+                "simulator": simulator, "start": self.orchestrator._typing_start_time,
+                "chars": 0, "total": 0, "estimate": 0.0,
+                # An initially paused simulator has emitted no active keys;
+                # its whole lifetime so far belongs to the first pause.
+                "paused_at": (self.orchestrator._typing_start_time
+                              if state == OrchestratorState.PAUSED else None),
+                "paused_seconds": 0.0,
+            }
+        now = time.time()
+        if state == OrchestratorState.PAUSED and progress["paused_at"] is None:
+            progress["paused_at"] = max(now, progress["start"])
+        elif state == OrchestratorState.TYPING and progress["paused_at"] is not None:
+            progress["paused_seconds"] += max(0.0, now - progress["paused_at"])
+            progress["paused_at"] = None
+
+    def _deliver_progress(self, owner=None) -> None:
+        """Render the newest data only for the simulator that still owns it."""
+        with self._state_effects_lock:
+            progress = self._progress_session
+            if (progress is None or progress["total"] <= 0
+                    or self.orchestrator.state != OrchestratorState.TYPING
+                    or self.orchestrator._simulator is not progress["simulator"]
+                    or owner is not None and owner is not progress):
+                return
+            chars = max(progress["chars"], self.orchestrator._chars_typed)
+            progress["chars"] = chars
+            total = progress["total"]
+            pct = min(100, int(chars / total * 100))
+            self._status_item.title = f"Status: Typing... {pct}% ({max(0, total - chars)} left)"
+            self._progress_overlay.update(
+                chars, total, progress["start"], progress["estimate"],
+                paused_seconds=progress["paused_seconds"],
+            )
+
     def _on_progress(self, chars_typed: int, total_chars: int, start_time: float = 0.0, estimated_total: float = 0.0) -> None:
-        """Update menu bar status and floating progress overlay."""
+        """Retain initial ETA and latest progress across pauses in this session."""
         if total_chars <= 0:
             return
-        snapshot = self.orchestrator.state_snapshot
-        if snapshot[0] != OrchestratorState.TYPING:
-            return
-        pct = min(100, int(chars_typed / total_chars * 100))
-        remaining = max(0, total_chars - chars_typed)
-
-        def _update():
-            # GUI callbacks can wait behind a modal menu/dialog. Do not let
-            # progress from an earlier transition overwrite idle or a new session.
-            if self.orchestrator.state_snapshot != snapshot:
+        with self._state_effects_lock:
+            snapshot = self.orchestrator.state_snapshot
+            progress = self._progress_session
+            if (snapshot[0] not in (OrchestratorState.TYPING, OrchestratorState.PAUSED)
+                    or progress is None
+                    or progress["simulator"] is not self.orchestrator._simulator
+                    or progress["start"] != start_time):
                 return
-            self._status_item.title = f"Status: Typing... {pct}% ({remaining} left)"
-            self._progress_overlay.update(chars_typed, total_chars, start_time, estimated_total)
-        # Preserve the initial ETA message; later progress is replaceable.
-        if estimated_total > 0:
-            self._run_on_main(_update)
-        else:
-            # A pending delivery from an older transition precedes this
-            # transition's initial ETA in the queue. Do not reuse its slot.
-            self._queue_gui_update(f"progress:{snapshot[1]}", _update)
+            progress["chars"] = max(progress["chars"], chars_typed)
+            progress["total"] = total_chars
+            if estimated_total > 0:
+                progress["estimate"] = estimated_total
+            if snapshot[0] == OrchestratorState.PAUSED:
+                return
+        self._queue_gui_update(f"progress:{snapshot[1]}", lambda: self._deliver_progress(progress))
 
     # ── Animation ──
 

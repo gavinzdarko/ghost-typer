@@ -63,6 +63,7 @@ def menu(instance):
     queued = []
     view = SimpleNamespace(
         orchestrator=instance, _state_effects_lock=threading.Lock(), _state_effects_revision=-1,
+        _remember_progress_state=Mock(), _deliver_progress=Mock(),
         _hotkey_listener=Mock(), _progress_overlay=Mock(), _status_item=Mock(),
         _pause_item=Mock(), _cancel_item=Mock(), _stop_animation=Mock(),
         _start_animation=Mock(), _pause_resume=Mock(), _cancel=Mock(),
