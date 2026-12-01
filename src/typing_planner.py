@@ -771,6 +771,7 @@ class TypingPlanner:
         result = []
         offset = text_offset
         for paragraph in re.split(r"(\n+)", text):
+            paragraph_start = offset
             chunks = self._break_into_chunks(paragraph, offset)
             offset += len(paragraph)
             if not paragraph.strip():
@@ -785,6 +786,7 @@ class TypingPlanner:
                     pending = []
             if pending:
                 sentences.append(pending)
+            sentence_start = paragraph_start
             for index, sentence in enumerate(sentences):
                 self._check_cancelled()
                 granularity = (self.engine.pick_rewrite_granularity()
@@ -793,10 +795,13 @@ class TypingPlanner:
                          else sentence if granularity == "sentence" else None)
                 if scope:
                     source = "".join(chunk.text for chunk in scope)
+                    final_text = source.lstrip()
                     # Preflight only the selected scope. A cached valid draft
                     # will be reused by _build_rewrite at position zero.
-                    if (len(source) <= self.MAX_DRAFT_SPAN_CHARS
-                            and self._get_ai_draft(source.lstrip())):
+                    if (len(final_text) >= 2
+                            and len(source) <= self.MAX_DRAFT_SPAN_CHARS
+                            and self._scoped_rewrite_preserves_timing(source, sentence_start)
+                            and self._get_ai_draft(final_text)):
                         result.append(_Chunk(
                             source, is_paragraph_end=scope[-1].is_paragraph_end,
                             is_sentence_end=scope[-1].is_sentence_end,
@@ -805,9 +810,33 @@ class TypingPlanner:
                         ))
                         if granularity == "paragraph":
                             break
+                        sentence_start += len(source)
                         continue
                 result.extend(sentence)
+                sentence_start += sum(len(chunk.text) for chunk in sentence)
         return result
+
+    def _scoped_rewrite_preserves_timing(self, source: str, start: int) -> bool:
+        """Keep ordinary chunks when a larger draft would swallow annotations.
+
+        Temporary drafts have no reliable mapping to source timing ranges.
+        Scope edges retain their existing boundary handling; an interior
+        thought boundary needs its own ordinary chunk and pause.
+        """
+        end = start + len(source)
+        if any(entry["start"] < end and start < entry["end"]
+               for key in ("quote_ranges", "composition_annotations")
+               for entry in self._behavioral_content.get(key, [])):
+            return False
+        if any(start < boundary < end for boundary in self._thought_boundaries):
+            return False
+        # Word timing data is likewise applied by ordinary source typing, not
+        # by the temporary draft's final restoration. Preserve that path too.
+        timed_words = {self._word_speed_key(entry["word"])
+                       for key in ("word_speed_map", "word_difficulty_ratings", "syllable_boundaries")
+                       for entry in self._behavioral_content.get(key, [])}
+        return not timed_words or not any(self._word_speed_key(token) in timed_words
+                                          for token in source.split())
 
     # ------------------------------------------------------------------
     # Chunk-level planning (where mistakes and pauses are inserted)

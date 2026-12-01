@@ -122,3 +122,95 @@ def test_simple_table_plans_do_not_request_scoped_drafts():
     plan = p.plan([TextSegment(text)], simple=True)
     assert PlannedText().apply(plan.actions).text == text
     rewriter.generate_first_draft.assert_not_called()
+
+
+@pytest.mark.parametrize('key,entry,speed', [
+    ('quote_ranges', {'type': 'direct_quote'}, .55),
+    ('composition_annotations', {'mode': 'composition'}, .70),
+])
+@pytest.mark.parametrize('granularity,text,annotated', [
+    ('paragraph', 'Start normal. Quoted tail.', 'Quoted tail.'),
+    ('sentence', 'First sentence. Quoted second, with a clause.', 'Quoted second'),
+    ('paragraph', 'First paragraph.\n\nLater paragraph, with quoted words.', 'quoted words'),
+])
+def test_scopes_preserve_internal_range_timing_without_requesting_the_rejected_scope(
+        key, entry, speed, granularity, text, annotated):
+    p, rewriter = planner(granularity)
+    p.profile.behaviors.composition_mode.composition_speed_multiplier = .70
+    start = text.index(annotated)
+    plan = p.plan([TextSegment(text)], behavioral_content={
+        key: [{**entry, 'start': start, 'end': start + len(annotated)}]})
+    assert PlannedText().apply(plan.actions).text == text
+    calls = [call.args[0] for call in rewriter.generate_first_draft.call_args_list]
+    assert all(annotated not in source for source in calls)
+    assert annotated in ''.join(action.text for action in plan.actions
+                                if isinstance(action, TypeText)
+                                and action.speed_multiplier == speed)
+    if granularity == 'sentence' or '\n' in text:
+        assert calls == [text.split('\n')[0] if '\n' in text else 'First sentence. ']
+    else:
+        assert calls == []
+
+
+@pytest.mark.parametrize('range_start,range_end', [(0, 7), (15, 21)])
+def test_touching_range_edges_do_not_reject_an_unannotated_sentence(range_start, range_end):
+    p, rewriter = planner('sentence')
+    text = 'First. Second. Third.'
+    # Second spans [7, 15); ranges stop at its start or start at its end.
+    p.plan([TextSegment(text)], behavioral_content={
+        'quote_ranges': [{'start': range_start, 'end': range_end}]})
+    assert 'Second. ' in [call.args[0] for call in rewriter.generate_first_draft.call_args_list]
+
+
+@pytest.mark.parametrize('boundary,rejected', [(0, False), (14, True), (26, False)])
+def test_only_interior_thought_boundaries_reject_a_scope(boundary, rejected):
+    p, rewriter = planner('paragraph')
+    text = 'Start normal. Quoted tail.'
+    p._human_errors.find_thought_boundaries = lambda _: [boundary]
+    assert_replay(p, text)
+    assert rewriter.generate_first_draft.call_count == (0 if rejected else 1)
+    if rejected:
+        assert any(action.description == 'Gathering thoughts before new idea'
+                   for action in p.plan_plain_text(text).actions)
+
+
+@pytest.mark.parametrize('key,entry', [
+    ('word_speed_map', {'word': 'difficult', 'multiplier': 2}),
+    ('word_difficulty_ratings', {'word': 'difficult', 'difficulty': 1}),
+    ('syllable_boundaries', {'word': 'difficult', 'syllables': ['dif', 'fi', 'cult']}),
+])
+def test_scopes_preserve_matching_word_timing_annotations(key, entry):
+    p, rewriter = planner('paragraph')
+    text = 'A difficult word, in this sentence.'
+    plan = p.plan([TextSegment(text)], behavioral_content={key: [entry]})
+    assert PlannedText().apply(plan.actions).text == text
+    rewriter.generate_first_draft.assert_not_called()
+
+
+def test_later_paragraph_interior_thought_boundary_uses_global_offset():
+    p, rewriter = planner('paragraph')
+    first = 'First paragraph.\n\n'
+    second = 'Start later. New thought.'
+    p._human_errors.find_thought_boundaries = lambda _: [len(first) + len('Start later. ')]
+    plan = assert_replay(p, first + second)
+    assert [call.args[0] for call in rewriter.generate_first_draft.call_args_list] == [
+        'First paragraph.']
+    assert any(action.description == 'Gathering thoughts before new idea'
+               for action in plan.actions)
+
+
+def test_unrelated_word_timing_metadata_does_not_disable_a_scope():
+    p, rewriter = planner('paragraph')
+    text = 'An ordinary source sentence.'
+    plan = p.plan([TextSegment(text)], behavioral_content={
+        'word_speed_map': [{'word': 'absent', 'multiplier': 2}]})
+    assert PlannedText().apply(plan.actions).text == text
+    assert rewriter.generate_first_draft.call_count == 1
+
+
+@pytest.mark.parametrize('granularity', ['sentence', 'paragraph'])
+@pytest.mark.parametrize('text', ['A', '   A', '\tA'])
+def test_too_short_scopes_never_request_an_unusable_draft(granularity, text):
+    p, rewriter = planner(granularity)
+    assert_replay(p, text)
+    rewriter.generate_first_draft.assert_not_called()
