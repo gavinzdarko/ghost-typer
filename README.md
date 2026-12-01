@@ -55,6 +55,11 @@ python3 run.py
 ```
 
 The ghost icon appears in your menu bar. Click it and select **Turn ON**.
+Keyboard controls must finish starting before clipboard capture can turn on.
+If prompted, grant Accessibility access in macOS System Settings, then choose
+**Turn ON** again. If global keyboard controls stop, Ghost Typer turns off
+clipboard capture and cancels active typing; staged clipboard content is restored
+when Ghost Typer still owns that clipboard revision.
 
 ### Usage
 

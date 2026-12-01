@@ -26,7 +26,7 @@ def target(enabled):
     orchestrator.enable = Mock(side_effect=lambda: setattr(orchestrator, 'is_enabled', True))
     orchestrator.disable = Mock(side_effect=lambda **_: setattr(orchestrator, 'is_enabled', False))
     app = SimpleNamespace(orchestrator=orchestrator, _shutting_down=False,
-        _settings_modal_active=False, _toggle_item=SimpleNamespace(title='Turn OFF' if enabled else 'Turn ON'),
+        _settings_modal_active=False, _ensure_hotkeys_ready=lambda: True, _toggle_item=SimpleNamespace(title='Turn OFF' if enabled else 'Turn ON'),
         _status_item=SimpleNamespace(title='Status: Idle' if enabled else 'Status: Off'),
         icon='idle' if enabled else 'off', _stop_animation=Mock(),
         _progress_overlay=Mock(), _run_on_main=queued.append)

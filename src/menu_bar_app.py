@@ -176,7 +176,12 @@ class GhostTyperApp(rumps.App):
 
         # Callbacks may fire immediately when the global listener starts.
         # Publish it only after every callback dependency and GUI queue exists.
-        self._hotkey_listener.start()
+        self._hotkey_failure_reported = False
+        try:
+            self._hotkey_listener.start()
+        except Exception:
+            # Keep the menu available to show permission errors and retry.
+            logger.exception("Could not start global keyboard controls")
 
     def _wire_menu_delegate(self) -> None:
         """Attach the NSMenuDelegate to the status bar menu."""
@@ -385,6 +390,7 @@ class GhostTyperApp(rumps.App):
 
     def _process_gui_queue(self, _timer) -> None:
         """Drain the GUI queue on the main thread (called by rumps.Timer)."""
+        self._check_hotkey_health()
         # Producers may enqueue while this timer runs. Bound each turn so the
         # AppKit loop can service menus, redraws and the emergency-stop controls.
         for _ in range(100):
@@ -399,6 +405,39 @@ class GhostTyperApp(rumps.App):
             except Exception:
                 logger.exception("Error in GUI queue callback")
 
+    def _check_hotkey_health(self) -> None:
+        """Fail closed if global controls disappear while capture is enabled."""
+        if self._shutting_down:
+            return
+        health = self._hotkey_listener.health
+        if health == "failed" and not self._hotkey_failure_reported:
+            self._hotkey_failure_reported = True
+            if self.orchestrator.is_enabled:
+                self._toggle(self._toggle_item)
+            self.orchestrator.notification_service.notify_error(
+                self._hotkey_listener.failure_message
+                + " Grant Accessibility access in System Settings, then choose Turn ON to retry."
+            )
+
+    def _ensure_hotkeys_ready(self) -> bool:
+        """Admit clipboard capture only after the listener is usable."""
+        health = self._hotkey_listener.health
+        if health in ("failed", "stopped"):
+            try:
+                self._hotkey_listener.start()
+            except Exception:
+                logger.exception("Could not restart global keyboard controls")
+            self._hotkey_failure_reported = False
+            health = self._hotkey_listener.health
+        if health == "ready":
+            return True
+        self.orchestrator.notification_service.notify_error(
+            "Keyboard controls are starting. Wait a moment and choose Turn ON again."
+            if health == "pending" else self._hotkey_listener.failure_message
+            + " Grant Accessibility access in System Settings, then choose Turn ON to retry."
+        )
+        return False
+
     # ── Menu callbacks ──
 
     def _toggle(self, sender: rumps.MenuItem) -> None:
@@ -411,6 +450,8 @@ class GhostTyperApp(rumps.App):
             self._stop_animation()
             self._progress_overlay.hide()
         else:
+            if not self._ensure_hotkeys_ready():
+                return
             self.orchestrator.enable()
             sender.title = "Turn OFF"
             self._status_item.title = "Status: Idle"
@@ -448,6 +489,8 @@ class GhostTyperApp(rumps.App):
         else:
             # Turn on — also enable the app if it's off
             if not self.orchestrator.is_enabled:
+                if not self._ensure_hotkeys_ready():
+                    return
                 self.orchestrator.enable()
                 self._toggle_item.title = "Turn OFF"
                 self.icon = ICON_IDLE
