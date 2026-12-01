@@ -13,7 +13,9 @@ Default hotkeys:
 from __future__ import annotations
 
 import logging
+import sys
 import threading
+import time
 from typing import Callable, Optional
 
 from pynput import keyboard
@@ -26,6 +28,9 @@ _VK_V = 9
 
 class HotkeyListener:
     """Listens for global hotkeys to control Ghost Typer."""
+
+    STARTUP_TIMEOUT = 2.0
+    READY_SETTLE_TIME = 0.1
 
     def __init__(
         self,
@@ -47,26 +52,83 @@ class HotkeyListener:
         self._pressed_modifiers = {name: set() for name in ("shift", "ctrl", "cmd")}
         self._f6_down = False
         self._v_down = False
-        self._lifecycle_lock = threading.Lock()
+        self._lifecycle_lock = threading.RLock()
+        self._ready = threading.Event()
+        self._ready_at = None
+        self._startup_deadline = 0.0
+        self._failure = None
 
     def start(self) -> None:
         """Start exactly one listener, including when startup is called twice."""
         with self._lifecycle_lock:
             if self._key_listener is not None and self._key_listener.is_alive():
+                # A backend stuck during startup still owns its thread. Do not
+                # accumulate listeners when the user retries while it exits.
                 return
             self._reset_state()
+            self._failure = None
+            self._ready = threading.Event()
+            self._ready_at = None
             listener = keyboard.Listener(
                 on_press=self._on_press,
                 on_release=self._on_release,
             )
             listener.daemon = True
+            # pynput's public wait() has no timeout, and a failed native tap
+            # can mark itself ready before exiting. Observe its readiness hook
+            # without adding an immortal waiter thread for failed startup.
+            mark_ready = listener._mark_ready
+            ready = self._ready
+            def observed_ready():
+                mark_ready()
+                with self._lifecycle_lock:
+                    if self._key_listener is listener:
+                        self._ready_at = time.monotonic()
+                        ready.set()
+            listener._mark_ready = observed_ready
+            self._startup_deadline = time.monotonic() + self.STARTUP_TIMEOUT
+            self._key_listener = listener
             try:
                 listener.start()
             except Exception:
                 listener.stop()
+                self._key_listener = None
+                self._failure = "Could not start global keyboard controls."
                 raise
-            self._key_listener = listener
-        logger.info("Hotkey listener started (F6=pause, Shift+F6=stop, Ctrl+F6=on/off)")
+        logger.info("Hotkey listener starting (F6=pause, Shift+F6=stop, Ctrl+F6=on/off)")
+
+    @property
+    def health(self) -> str:
+        """Return pending/ready/failed/stopped without waiting on native startup.
+
+        The app polls on its existing GUI timer, so there is no additional
+        supervisor thread and a hung backend cannot block the AppKit loop.
+        """
+        with self._lifecycle_lock:
+            if self._failure:
+                return "failed"
+            listener = self._key_listener
+            if listener is None:
+                return "stopped"
+            if not listener.is_alive():
+                self._failure = "Global keyboard controls stopped."
+            elif not self._ready.is_set():
+                if time.monotonic() < self._startup_deadline:
+                    return "pending"
+                self._failure = "Global keyboard controls did not become ready."
+            elif sys.platform == "darwin" and not listener.IS_TRUSTED:
+                self._failure = "macOS Accessibility permission is required for keyboard controls."
+            elif time.monotonic() - self._ready_at < self.READY_SETTLE_TIME:
+                # The Darwin no-tap path signals readiness then returns.
+                return "pending"
+            else:
+                return "ready"
+            listener.stop()
+            return "failed"
+
+    @property
+    def failure_message(self) -> str:
+        return self._failure or "Global keyboard controls are not ready yet."
 
     def stop(self) -> None:
         """Stop the owned listener and discard state before a later restart."""
@@ -74,6 +136,9 @@ class HotkeyListener:
             if self._key_listener:
                 self._key_listener.stop()
                 self._key_listener = None
+            self._ready.clear()
+            self._ready_at = None
+            self._failure = None
             self._reset_state()
         logger.info("Hotkey listener stopped")
 

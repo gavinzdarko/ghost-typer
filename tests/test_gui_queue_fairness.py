@@ -15,7 +15,7 @@ def drain():
 
 
 def test_continuous_producers_yield_to_the_appkit_loop():
-    target = SimpleNamespace(_shutting_down=False, _gui_queue=queue.Queue())
+    target = SimpleNamespace(_shutting_down=False, _gui_queue=queue.Queue(), _check_hotkey_health=Mock())
     calls = []
     def producer():
         calls.append(1)
@@ -28,7 +28,7 @@ def test_continuous_producers_yield_to_the_appkit_loop():
 
 
 def test_shutdown_during_callback_stops_already_queued_gui_mutations():
-    target = SimpleNamespace(_shutting_down=False, _gui_queue=queue.Queue())
+    target = SimpleNamespace(_shutting_down=False, _gui_queue=queue.Queue(), _check_hotkey_health=Mock())
     late = Mock()
     target._gui_queue.put(lambda: setattr(target, "_shutting_down", True))
     target._gui_queue.put(late)
@@ -37,7 +37,7 @@ def test_shutdown_during_callback_stops_already_queued_gui_mutations():
 
 
 def test_failed_callback_does_not_discard_following_work():
-    target = SimpleNamespace(_shutting_down=False, _gui_queue=queue.Queue())
+    target = SimpleNamespace(_shutting_down=False, _gui_queue=queue.Queue(), _check_hotkey_health=Mock())
     target._gui_queue.put(Mock(side_effect=RuntimeError("failed")))
     healthy = Mock()
     target._gui_queue.put(healthy)

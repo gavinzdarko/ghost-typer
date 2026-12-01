@@ -28,7 +28,7 @@ def test_listener_can_deliver_toggle_immediately_during_startup():
     FakeApp = scope["FakeApp"]
     for name in ("_on_state_change", "_on_progress", "_wire_menu_delegate", "_build_settings_menu", "_process_gui_queue",
                  "_hotkey_toggle_pause", "_hotkey_emergency_stop", "_hotkey_paste", "_pause_resume", "_cancel",
-                 "_toggle_table_fill", "_run_table_fill", "_on_table_queue_change", "_quit"):
+                 "_ensure_hotkeys_ready", "_toggle_table_fill", "_run_table_fill", "_on_table_queue_change", "_quit"):
         setattr(FakeApp, name, Mock())
     def ready_callback():
         instance = scope["HotkeyListener"].call_args.kwargs["on_toggle_enabled"].__self__
