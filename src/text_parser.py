@@ -35,6 +35,20 @@ class _TextareaProtector(HTMLParser):
         self.line_starts = [0] + [m.end() for m in re.finditer("\n", source)]
         self.replacements = []
 
+    def handle_startendtag(self, tag, attrs):
+        # HTML raw-text elements and TEXTAREA are not void elements: the
+        # trailing slash is a parse error, not an instruction to close them.
+        # Canonicalize the opening token for BeautifulSoup too. Use the exact
+        # tokenizer span so a quoted '/>' attribute value stays untouched.
+        if tag in self.CDATA_CONTENT_ELEMENTS or tag == "plaintext":
+            token = self.get_starttag_text()
+            line, column = self.getpos()
+            start = self.line_starts[line - 1] + column
+            self.replacements.append((start, start + len(token), token[:-2] + ">"))
+            self.set_cdata_mode(tag)
+        else:
+            super().handle_startendtag(tag, attrs)
+
     def set_cdata_mode(self, elem, *args, **kwargs):
         if elem == "plaintext":
             return super().set_cdata_mode(elem, *args, **kwargs)
@@ -183,7 +197,11 @@ class TextParser:
         # descendants with one space/newline before inherited white-space:
         # pre/pre-wrap can preserve them. The document root stays open for
         # the entire parse, including fragments and custom inline elements.
-        if "textarea" not in getattr(HTMLParser, "RCDATA_CONTENT_ELEMENTS", ()):
+        # Newer tokenizers understand RCDATA but still treat HTML raw-text
+        # start tags ending in '/>' as empty elements. Normalize those tokens
+        # on both versions; ordinary native-tokenizer input needs no extra pass.
+        if ("textarea" not in getattr(HTMLParser, "RCDATA_CONTENT_ELEMENTS", ())
+                or "/>" in html):
             html = _TextareaProtector(html).protect()
         soup = BeautifulSoup(html, "html.parser", preserve_whitespace_tags={BeautifulSoup.ROOT_TAG_NAME})
 
