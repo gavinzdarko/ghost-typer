@@ -14,6 +14,7 @@ def planner(granularity, draft=None):
                               punctuation_error_rate=0, false_alarm_rate=0,
                               pause_frequency=0, revisit_probability=0),
                       ai_rewriter=rewriter, ai_enabled=False)
+    p.seed(0)
     p.engine.should_rewrite = lambda _: True
     p.engine.pick_rewrite_granularity = lambda: granularity
     p.engine.should_cascade = lambda: False
@@ -96,8 +97,10 @@ def test_word_mode_still_requests_word_spans_without_scoped_preflight():
     assert all(' ' not in call.args[0] for call in rewriter.generate_first_draft.call_args_list)
 
 
-def test_grammar_length_changes_keep_annotations_after_a_scoped_rewrite_aligned():
+@pytest.mark.parametrize('glance_frequency', [0, 1])
+def test_grammar_length_changes_keep_annotations_after_a_scoped_rewrite_aligned(glance_frequency):
     p, rewriter = planner("paragraph")
+    p.profile.behaviors.quote.source_glance_frequency = glance_frequency
     p.settings.grammar_error_rate = .1
     p._human_errors.process_text = lambda text: (text.replace('cannot', "can't"), [])
     opportunities = iter([True])
@@ -111,9 +114,12 @@ def test_grammar_length_changes_keep_annotations_after_a_scoped_rewrite_aligned(
     assert state.valid and state.text == expected
     assert p._char_position == len(expected)
     assert rewriter.generate_first_draft.call_args.args[0] == expected.split('\n')[0]
-    assert any(isinstance(action, TypeText) and action.text == second
-               and action.speed_multiplier == p.profile.behaviors.quote.speed_multiplier
-               for action in plan.actions)
+    # Source-glance pauses may split the suffix into multiple text actions.
+    # Check every emitted character's timing instead of one action's shape.
+    typed = [(char, action.speed_multiplier) for action in plan.actions
+             if isinstance(action, TypeText) for char in action.text]
+    assert typed[-len(second):] == [
+        (char, p.profile.behaviors.quote.speed_multiplier) for char in second]
 
 
 def test_simple_table_plans_do_not_request_scoped_drafts():
