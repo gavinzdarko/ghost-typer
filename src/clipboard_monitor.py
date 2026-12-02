@@ -67,6 +67,7 @@ class ClipboardMonitor:
         self._clipboard_lock = threading.RLock()
         self._suspensions = 0
         self._thread: Optional[threading.Thread] = None
+        self._lifecycle_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._last_change_count: int = 0
         # Staged content: captured on copy, triggered on Cmd+V
@@ -121,24 +122,37 @@ class ClipboardMonitor:
 
     def start(self) -> None:
         """Start the clipboard monitoring background thread."""
-        if self._thread and self._thread.is_alive():
-            logger.warning("Clipboard monitor already running")
-            return
+        with self._lifecycle_lock:
+            if self._thread and self._thread.is_alive():
+                logger.warning("Clipboard monitor already running or still stopping")
+                return
 
-        self._stop_event.clear()
-        # Capture the current clipboard state so we don't trigger on existing content
-        self._last_change_count = self._get_change_count()
-        self._thread = threading.Thread(target=self._monitor_loop, daemon=True, name="ClipboardMonitor")
-        self._thread.start()
+            self._stop_event.clear()
+            # Capture the current clipboard so startup ignores existing content.
+            self._last_change_count = self._get_change_count()
+            worker = threading.Thread(target=self._monitor_loop, daemon=True, name="ClipboardMonitor")
+            self._thread = worker
+            try:
+                worker.start()
+            except Exception:
+                self._thread = None
+                self._stop_event.set()
+                raise
         logger.info("Clipboard monitor started")
 
     def stop(self) -> None:
-        """Stop the clipboard monitoring thread."""
+        """Stop monitoring, retaining ownership if a native callback is still exiting."""
         self.enabled = False
-        self._stop_event.set()
-        if self._thread:
-            self._thread.join(timeout=2.0)
-            self._thread = None
+        with self._lifecycle_lock:
+            self._stop_event.set()
+            worker = self._thread
+        if worker is not None and worker is not threading.current_thread():
+            worker.join(timeout=2.0)
+        with self._lifecycle_lock:
+            # A timed-out worker still observes this event. A restart must not
+            # clear it and create a second monitor while that callback exits.
+            if self._thread is worker and (worker is None or not worker.is_alive()):
+                self._thread = None
         logger.info("Clipboard monitor stopped")
 
     def _monitor_loop(self) -> None:
