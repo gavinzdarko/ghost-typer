@@ -59,7 +59,13 @@ class VisualVerifier:
                 x, y, w, h = region
                 cmd = ["screencapture", "-x", "-R", f"{x},{y},{w},{h}", path]
             else:
-                cmd = ["screencapture", "-x", path]
+                window_id = self._frontmost_window_id()
+                if window_id is None:
+                    raise RuntimeError("Could not identify the foreground window for OCR verification")
+                # A full-display capture writes one file per monitor; reading
+                # screen.png alone silently verifies the primary display even
+                # when the editor is on another monitor. Capture its window.
+                cmd = ["screencapture", "-x", "-o", "-l", str(window_id), path]
 
             subprocess.run(cmd, check=True, capture_output=True, timeout=5)
             screenshot = Path(path)
@@ -71,6 +77,28 @@ class VisualVerifier:
             if capture_directory is not None:
                 capture_directory.cleanup()
             return None
+
+    @staticmethod
+    def _frontmost_window_id() -> Optional[int]:
+        """Find the foremost visible window owned by the active application."""
+        from AppKit import NSWorkspace
+        import Quartz
+
+        application = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if application is None:
+            return None
+        pid = application.processIdentifier()
+        windows = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+            Quartz.kCGNullWindowID,
+        ) or []
+        for window in windows:
+            bounds = window.get(Quartz.kCGWindowBounds, {})
+            if (window.get(Quartz.kCGWindowOwnerPID) == pid
+                    and window.get(Quartz.kCGWindowLayer) == 0
+                    and bounds.get("Width", 0) > 0 and bounds.get("Height", 0) > 0):
+                return int(window[Quartz.kCGWindowNumber])
+        return None
 
     def extract_text(self, image_path: Path) -> Optional[str]:
         """Extract text from an image using Tesseract OCR.
