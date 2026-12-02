@@ -34,6 +34,7 @@ from .typing_engine import TypingEngine
 from .planned_text import PlannedText, replace_known_span
 
 _WORD_RE = re.compile(r"\w+")
+_WORD_WRAPPERS = ".,!?;:()[]{}<>\"'“”‘’«»…—–"
 
 # Google Docs keyboard shortcuts (macOS)
 FORMAT_SHORTCUTS: dict[str, tuple[str, ...]] = {
@@ -1620,7 +1621,7 @@ class TypingPlanner:
         # Whitespace tokenization retains sentence punctuation and quotation
         # marks. Remove those wrappers for lookup, never from the emitted text.
         # Keep symbols such as + and # significant for terms like C++ and C#.
-        return word.lower().strip(".,!?;:()[]{}<>\"'“”‘’«»…—–")
+        return word.lower().strip(_WORD_WRAPPERS)
 
     def _get_word_speed(self, word: str) -> float:
         """Look up per-word speed multiplier from behavioral_content.
@@ -1785,9 +1786,9 @@ class TypingPlanner:
         """
         # Check explicit difficulty ratings first
         ratings = self._behavioral_content.get("word_difficulty_ratings", [])
-        lower = word.lower().strip(".,!?;:")
+        lower = self._word_speed_key(word)
         for entry in ratings:
-            if entry.get("word", "").lower() == lower:
+            if self._word_speed_key(entry.get("word", "")) == lower:
                 return entry.get("difficulty", 0.0)
 
         # Fall back: use speed multiplier as proxy (>1.0 = harder)
@@ -1834,13 +1835,20 @@ class TypingPlanner:
         if not syllable_data:
             return None
 
-        lower = word.lower().strip(".,!?;:")
+        lower = self._word_speed_key(word)
         for entry in syllable_data:
-            if entry.get("word", "").lower() == lower:
+            if self._word_speed_key(entry.get("word", "")) == lower:
                 syllables = entry.get("syllables", [])
                 if syllables and len(syllables) > 1:
-                    # Map syllables back to original casing
-                    return self._map_syllables_to_original(word, syllables)
+                    # Map only the lexical word, then restore punctuation at
+                    # its edges. Counting an opening quote as a syllable letter
+                    # would shift every subsequent pause one character left.
+                    start = len(word) - len(word.lstrip(_WORD_WRAPPERS))
+                    stop = len(word.rstrip(_WORD_WRAPPERS))
+                    mapped = self._map_syllables_to_original(word[start:stop], syllables)
+                    mapped[0] = word[:start] + mapped[0]
+                    mapped[-1] += word[stop:]
+                    return mapped
         return None
 
     @staticmethod
