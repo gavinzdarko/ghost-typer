@@ -1471,6 +1471,12 @@ class TypingPlanner:
             return [], 0, 0
 
         original_span = match.group(0)
+        # A temporary word draft has no mapping to source timings either.
+        # Keep annotated source on the ordinary typing path before spending
+        # a request; nested drafts are already inside an unannotated scope.
+        if (depth == 0 and not complete_scope
+                and not self._scoped_rewrite_preserves_timing(original_span, self._char_position)):
+            return [], 0, 0
         leading_ws = original_span[: len(original_span) - len(original_span.lstrip())]
         final_text = original_span.lstrip()
 
