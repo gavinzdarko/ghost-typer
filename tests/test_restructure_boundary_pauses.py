@@ -1,7 +1,7 @@
 """Sentence drafts retain the natural source boundary timing."""
 import pytest
 
-from src.models import Pause, Rewrite, Settings, TextSegment, TypeText
+from src.models import Pause, PressKey, Rewrite, Settings, TextSegment, TypeText
 from src.planned_text import PlannedText
 from src.typing_planner import TypingPlanner
 
@@ -64,3 +64,25 @@ def test_sentence_restructures_preserve_source_timing_annotations(key, entry):
         assert any(a.description.startswith('Hesitating') for a in plan.actions)
     else:
         assert sum(isinstance(a, Pause) and 0 < a.duration < .1 for a in plan.actions) == 2
+
+
+@pytest.mark.parametrize('suffix,expected_pauses', [
+    ('\n', 1), ('\n\n', 1),
+    ('\n\nLast sentence.', 2), ('\n\nLast sentence.\n\n', 2),
+])
+def test_blank_chunks_inside_one_segment_do_not_restructure_or_consume_budget(suffix, expected_pauses):
+    p = planner()
+    text = 'First sentence.' + suffix
+    plan = p.plan([TextSegment(text)], behavioral_content={'sentence_restructures': [
+        {'original_sentence': 'First sentence.', 'first_draft': 'A rough first sentence.'},
+        {'original_sentence': 'Last sentence.', 'first_draft': 'A rough last sentence.'},
+    ]})
+    assert PlannedText().apply(plan.actions).text == text
+    rewrites = [a for a in plan.actions if isinstance(a, Rewrite)]
+    expected = ['First sentence.'] + (['Last sentence.'] if 'Last sentence.' in suffix else [])
+    assert [a.new_text for a in rewrites] == expected
+    assert p._restructure_count == len(expected)
+    assert sum(isinstance(a, PressKey) and a.key == 'enter' for a in plan.actions) == text.count('\n')
+    # Each separator owns one paragraph pause; an unterminated final sentence
+    # owns another. No newline is restored as unmeasured TypeText in a rewrite.
+    assert sum(isinstance(a, Pause) and a.duration == 10 for a in plan.actions) == expected_pauses

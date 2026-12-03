@@ -2013,6 +2013,11 @@ class TypingPlanner:
             return None
 
         chunk_lower = chunk_text.strip().lower()
+        # Blank structural chunks are separators, never sentence drafts. An
+        # empty prefix otherwise matches every proposed sentence and consumes
+        # its budget before the following real sentence can be considered.
+        if not chunk_lower:
+            return None
         for entry in restructures:
             original = entry.get("original_sentence", "").strip().lower()
             first_draft = entry.get("first_draft", "")
