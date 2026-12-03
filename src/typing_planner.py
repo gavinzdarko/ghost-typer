@@ -435,11 +435,17 @@ class TypingPlanner:
 
             # --- Sentence restructuring (Feature 6) ---
             restructured = False
-            if not chunk.rewrite_granularity and self._should_restructure(chunk.text):
+            if (not chunk.rewrite_granularity and self._should_restructure(chunk.text)
+                    and self._scoped_rewrite_preserves_timing(chunk.text, self._char_position)):
                 restructure_entry = self._find_restructure_match(chunk.text)
                 if (restructure_entry and self._rng.random()
                         < self.profile.behaviors.restructuring.probability_per_sentence):
                     first_draft = restructure_entry["first_draft"]
+                    if chunk.is_thought_boundary:
+                        actions.append(Pause(
+                            duration=self._rng.uniform(3.0, 8.0),
+                            description="Gathering thoughts before new idea",
+                        ))
                     # Type the first draft
                     actions.append(TypeText(text=first_draft))
                     # Pause for thinking
@@ -453,6 +459,14 @@ class TypingPlanner:
                         new_actions=[TypeText(text=chunk.text)],
                         description="Restructuring sentence",
                     ))
+                    if chunk.is_sentence_end:
+                        actions.append(Pause(duration=self.engine.sentence_pause_duration()))
+                    if chunk.is_paragraph_end and not (
+                            (chunk_idx + 1 == len(chunks) and defer_paragraph_pause)
+                            or (chunk_idx + 1 < len(chunks)
+                                and not chunks[chunk_idx + 1].text.strip()
+                                and "\n" in chunks[chunk_idx + 1].text)):
+                        actions.append(Pause(duration=self.engine.paragraph_pause_duration()))
                     char_count += len(chunk.text)
                     self._restructure_count += 1
                     self._char_position += len(chunk.text)
