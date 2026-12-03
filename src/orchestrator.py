@@ -628,6 +628,7 @@ class Orchestrator:
 
     def _apply_settings(self, settings_dict: dict) -> None:
         """Replace components only while the session lock excludes a launch."""
+        previous_ai_enabled = self._settings_dict.get("ai_enabled", True)
         self._settings_dict = settings_dict
         self._settings = self._build_settings(settings_dict)
 
@@ -639,12 +640,19 @@ class Orchestrator:
         )
         self.visual_verifier.enabled = settings_dict.get("verify_after_typing", False)
 
-        # Rebuild every planning component even offline: rates and cleared keys
-        # must take effect without retaining a previous session's paid client.
+        # Rebuild settings-dependent planners even offline: rates and cleared
+        # keys must take effect without retaining an old paid client.
         ai_enabled = settings_dict.get("ai_enabled", True)
         new_key = self._resolve_api_key(settings_dict)
         self.ai_planner = AIPlanner(self._settings, api_key=new_key, enabled=ai_enabled)
-        self.ai_rewriter = AIRewriter(api_key=new_key, enabled=ai_enabled)
+        # Draft prompts depend on text/context and credentials, not timing or
+        # notification settings. Preserve their bounded cache across unrelated
+        # saves so an already generated draft needs no additional API request.
+        rewriter_key = new_key if ai_enabled else None
+        if (previous_ai_enabled != ai_enabled
+                or self.ai_rewriter._api_key != rewriter_key
+                or rewriter_key and not self.ai_rewriter.is_enabled):
+            self.ai_rewriter = AIRewriter(api_key=new_key, enabled=ai_enabled)
         self.ai_profile_generator = AIProfileGenerator(
             self._settings, api_key=new_key, enabled=ai_enabled, fallback_profile=self._baseline_profile)
         self.fallback_planner = TypingPlanner(
