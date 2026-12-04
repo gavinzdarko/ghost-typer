@@ -919,7 +919,7 @@ class Orchestrator:
         """Apply rest to runtime timing state after a completed planned pause."""
         simulator.wait(duration)
         if not self._cancel_event.is_set() and simulator.is_active:
-            engine.on_pause()
+            engine.on_pause(duration)
             engine.recover_fatigue_during_pause(duration)
 
     def _execute_type_text(
