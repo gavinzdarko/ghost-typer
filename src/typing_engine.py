@@ -580,12 +580,13 @@ class TypingEngine:
         self._visible_context.clear()
         self.state.current_word = ""
 
-    def on_pause(self) -> None:
-        # Deliberate rest interrupts the current motor sequence. A later word
-        # boundary can sample a fresh post-pause burst with its own length.
-        self.state.in_burst = False
-        self.state.burst_remaining = 0
-        self.state.burst_total = 0
+    def on_pause(self, duration: float) -> None:
+        # Only meaningful rest interrupts a motor sequence. Tiny syllable
+        # delays and disabled (zero-length) pauses retain the current burst.
+        if duration > 0 and duration >= self.profile.pauses.thinking_pause_clamp_min:
+            self.state.in_burst = False
+            self.state.burst_remaining = 0
+            self.state.burst_total = 0
         self.state.words_since_pause = 0
 
     def on_peek(self) -> None:

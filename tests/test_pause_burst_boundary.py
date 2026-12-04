@@ -8,6 +8,7 @@ import pytest
 from orchestrator_support import Orchestrator
 from src.models import DistractionPause, Pause, Rewrite, Settings, TypingPlan
 from src.typing_engine import TypingEngine
+from src.typing_planner import TypingPlanner
 
 
 def active_burst():
@@ -63,3 +64,40 @@ def test_cancelled_rest_does_not_claim_a_completed_burst_boundary():
     assert engine.state.burst_remaining == 8
     assert engine.state.burst_total == 10
     assert engine.state.words_since_pause == 15
+
+
+@pytest.mark.parametrize('duration', [0, .005, .01, .02, .29])
+def test_short_pause_preserves_current_motor_sequence_and_next_key_timing(duration):
+    target, engine = active_burst()
+    reference = deepcopy(engine)
+    target._execute_pause(duration, engine, Mock(is_active=True))
+    assert engine.state.in_burst
+    assert engine.state.burst_remaining == 8
+    assert engine.state.burst_total == 10
+    assert engine.delay_for_keystroke('s', 'd') == reference.delay_for_keystroke('s', 'd')
+
+
+@pytest.mark.parametrize('threshold', [0, .3, .8])
+def test_burst_boundary_uses_configured_thinking_pause_minimum(threshold):
+    target, engine = active_burst()
+    engine.profile.pauses.thinking_pause_clamp_min = threshold
+    target._execute_pause(threshold, engine, Mock(is_active=True))
+    assert engine.state.in_burst == (threshold == 0)
+
+
+def test_generated_syllable_pauses_keep_a_word_in_its_active_burst():
+    target, engine = active_burst()
+    planner = TypingPlanner(ai_enabled=False)
+    planner._behavioral_content = {'syllable_boundaries': [
+        {'word': 'example', 'syllables': ['ex', 'am', 'ple']}],
+    }
+    planner.profile.keystroke.syllable_pause_multiplier.min = 1.2
+    planner.profile.keystroke.syllable_pause_multiplier.max = 1.2
+    pauses = [a for a in planner._build_syllable_actions('example', 1)
+              if isinstance(a, Pause)]
+    assert len(pauses) == 2
+    for pause in pauses:
+        assert 0 < pause.duration < engine.profile.pauses.thinking_pause_clamp_min
+        target._execute_action(pause, engine, Mock(is_active=True), '')
+        assert engine.state.in_burst
+        assert engine.state.burst_remaining == 8
