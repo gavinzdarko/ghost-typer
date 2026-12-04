@@ -49,19 +49,20 @@ class ProgressOverlay:
         self._paused_seconds: float = 0.0
 
     def _ensure_window(self) -> bool:
-        """Create the overlay window if it doesn't exist yet. Returns True if ready."""
-        if self._window is not None:
-            return True
-
+        """Create or reposition the reusable window on the current display."""
         screen = AppKit.NSScreen.mainScreen()
         if not screen:
-            return False
+            return self._window is not None
         # NSScreen coordinates are global; secondary displays can have a
         # nonzero or negative origin. visibleFrame also accounts for the menu
         # bar, Dock and display cutouts without a fixed menu-bar height.
         frame = screen.visibleFrame()
         top_y = frame.origin.y + frame.size.height - _HEIGHT - 8
         x = frame.origin.x + (frame.size.width - _WIDTH) / 2
+
+        if self._window is not None:
+            self._window.setFrameOrigin_(AppKit.NSMakePoint(x, top_y))
+            return True
 
         rect = AppKit.NSMakeRect(x, top_y, _WIDTH, _HEIGHT)
         window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
