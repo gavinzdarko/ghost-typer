@@ -221,7 +221,12 @@ class HumanErrors:
             return text, []
         # Disabled controls are constraints, including when the model ignores
         # the prompt. Keep punctuation-only edits separate from word changes.
-        words = lambda value: "".join(c for c in value if c.isalnum() or c.isspace())
+        # Combining accents/vowel signs are part of words, even though
+        # isalnum() excludes them. Punctuation-only edits must retain them.
+        words = lambda value: "".join(
+            c for c in value
+            if c.isalnum() or c.isspace() or unicodedata.category(c).startswith("M")
+        )
         punctuation_changed = (self.punctuation_error_rate <= 0
                                and not self._punctuation_preserved(text, modified_text))
         if ((self.grammar_error_rate <= 0 and words(text) != words(modified_text))
