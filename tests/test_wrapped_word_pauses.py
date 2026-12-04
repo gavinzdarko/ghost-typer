@@ -2,7 +2,7 @@
 import pytest
 
 from src.models import Pause, TypeText
-from src.typing_planner import TypingPlanner
+from src.typing_planner import TypingPlanner, validate_behavioral_content
 
 
 @pytest.mark.parametrize('token', ['(Photosynthesis)', '“photosynthesis!”', '[PHOTOSYNTHESIS];'])
@@ -38,3 +38,32 @@ def test_annotation_keys_normalize_the_same_wrappers_and_keep_technical_symbols(
     assert p._get_word_difficulty('C#,') == .8
     assert p._get_word_difficulty('C') == .1
     assert p._get_syllables('“EXAMPLE!”') == ['“EX', 'AM', 'PLE!”']
+
+
+@pytest.mark.parametrize('entry', [
+    {'word': '(Example)', 'syllables': ['(Ex', 'am', 'ple)']},
+    {'word': '“Example!”', 'syllables': ['“Ex', 'am', 'ple!”']},
+    {'word': '((Example))', 'syllables': ['(', '(Ex', 'am', 'ple)', ')']},
+    {'word': 'Example', 'syllables': ['Ex', 'am', 'ple']},
+])
+@pytest.mark.parametrize('token,expected', [
+    ('(EXAMPLE)', ['(EX', 'AM', 'PLE)']),
+    ('“Example!”', ['“Ex', 'am', 'ple!”']),
+    ('example', ['ex', 'am', 'ple']),
+])
+def test_valid_wrapped_annotations_keep_lexical_syllable_boundaries(entry, token, expected):
+    p = TypingPlanner(ai_enabled=False)
+    p._behavioral_content = validate_behavioral_content({'syllable_boundaries': [entry]}, token)
+    assert p._behavioral_content['syllable_boundaries'] == [entry]
+    assert p._get_syllables(token) == expected
+    actions = p._build_word_speed_actions(token)
+    assert [a.text for a in actions if isinstance(a, TypeText)] == expected
+    assert ''.join(a.text for a in actions if isinstance(a, TypeText)) == token
+
+
+def test_trimming_annotation_wrappers_preserves_internal_apostrophes():
+    p = TypingPlanner(ai_enabled=False)
+    token = '(o’clock)'
+    entry = {'word': '(o’clock)', 'syllables': ['(o’', 'clock)']}
+    p._behavioral_content = validate_behavioral_content({'syllable_boundaries': [entry]}, token)
+    assert p._get_syllables(token) == ['(o’', 'clock)']

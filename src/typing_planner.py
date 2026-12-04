@@ -1860,12 +1860,27 @@ class TypingPlanner:
             if self._word_speed_key(entry.get("word", "")) == lower:
                 syllables = entry.get("syllables", [])
                 if syllables and len(syllables) > 1:
+                    # Annotations can include wrappers too. Trim only their
+                    # outer margins before using lengths to map source text;
+                    # keep internal punctuation and discard wrapper-only parts.
+                    annotated = "".join(syllables)
+                    left = len(annotated) - len(annotated.lstrip(_WORD_WRAPPERS))
+                    right = len(annotated.rstrip(_WORD_WRAPPERS))
+                    core_syllables = []
+                    offset = 0
+                    for syllable in syllables:
+                        part = syllable[max(0, left - offset):max(0, right - offset)]
+                        if part:
+                            core_syllables.append(part)
+                        offset += len(syllable)
+                    if len(core_syllables) <= 1:
+                        return None
                     # Map only the lexical word, then restore punctuation at
                     # its edges. Counting an opening quote as a syllable letter
                     # would shift every subsequent pause one character left.
                     start = len(word) - len(word.lstrip(_WORD_WRAPPERS))
                     stop = len(word.rstrip(_WORD_WRAPPERS))
-                    mapped = self._map_syllables_to_original(word[start:stop], syllables)
+                    mapped = self._map_syllables_to_original(word[start:stop], core_syllables)
                     mapped[0] = word[:start] + mapped[0]
                     mapped[-1] += word[stop:]
                     return mapped
