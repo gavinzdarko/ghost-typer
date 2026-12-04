@@ -28,7 +28,9 @@ def test_turning_off_releases_a_paused_probe_before_waiting_for_clipboard_lock()
         assert held.wait(1)
         target.disable(blocking=False)
         assert stopped.is_set()
-        assert release.is_set()
+        # OFF no longer waits for clipboard ownership; cancellation still
+        # releases the paused probe promptly in its own worker.
+        assert release.wait(1)
         assert not target.is_enabled
         assert target._cancel_event.is_set()
     finally:

@@ -78,6 +78,9 @@ class ClipboardMonitor:
         self._saved_clipboard_items = None
         self._owned_empty_revision: int | None = None
         self._stage_generation = 0
+        self._restore_pending = threading.Event()
+        self._enabled_intent_lock = threading.Lock()
+        self._enabled_revision = 0
 
     @property
     def enabled(self) -> bool:
@@ -85,21 +88,53 @@ class ClipboardMonitor:
 
     @enabled.setter
     def enabled(self, value: bool) -> None:
-        with self._clipboard_lock:
-            if value and not self._enabled:
-                # Copies made while OFF remain ordinary clipboard content.
-                # Start observing at this revision, just as start() does.
-                self._last_change_count = self._get_change_count()
-            self._enabled = value
+        # Never hold this short intent lock while waiting for the pasteboard.
+        with self._enabled_intent_lock:
+            self._enabled_revision += 1
+            revision = self._enabled_revision
             if not value:
-                self._stage_generation += 1
+                self._enabled = False
+                self._restore_pending.set()
+        if not value:
+            # A native clipboard read/callback may own the transaction lock.
+            # Publish OFF immediately; its owner will restore once it exits.
+            if self._clipboard_lock.acquire(blocking=False):
                 try:
-                    self._restore_staged_clipboard()
-                except Exception:
-                    # Turning OFF must still reach the orchestrator's cancel
-                    # path even if the OS rejects clipboard restoration.
-                    logger.exception("Failed to restore staged clipboard content")
+                    self._finish_pending_restore()
+                finally:
+                    self._clipboard_lock.release()
+        else:
+            with self._clipboard_lock:
+                self._finish_pending_restore()
+                # A newer OFF may arrive during a native revision read, or
+                # while this older ON waited for transaction ownership.
+                with self._enabled_intent_lock:
+                    if revision != self._enabled_revision:
+                        return
+                current_count = self._get_change_count() if not self._enabled else None
+                with self._enabled_intent_lock:
+                    if revision == self._enabled_revision:
+                        if current_count is not None:
+                            # Copies made while OFF remain ordinary clipboard content.
+                            self._last_change_count = current_count
+                        self._enabled = True
+                self._finish_pending_restore()
         logger.info("Clipboard monitor %s", "enabled" if value else "disabled")
+
+    def _finish_pending_restore(self) -> None:
+        """Restore after OFF once the caller owns the clipboard transaction."""
+        with self._enabled_intent_lock:
+            if not self._restore_pending.is_set():
+                return
+            # Claim only this request. Another OFF during a native restore
+            # leaves its own pending request for the next safe transaction.
+            self._restore_pending.clear()
+        self._stage_generation += 1
+        try:
+            self._restore_staged_clipboard()
+        except Exception:
+            # Turning OFF must still reach the orchestrator's cancel path.
+            logger.exception("Failed to restore staged clipboard content")
 
     @contextmanager
     def suspended(self, *, blocking: bool = True):
@@ -112,6 +147,8 @@ class ClipboardMonitor:
                 yield
             finally:
                 self._suspensions -= 1
+                if not self._suspensions:
+                    self._finish_pending_restore()
         finally:
             self._clipboard_lock.release()
 
@@ -142,10 +179,10 @@ class ClipboardMonitor:
 
     def stop(self) -> None:
         """Stop monitoring, retaining ownership if a native callback is still exiting."""
-        self.enabled = False
         with self._lifecycle_lock:
             self._stop_event.set()
             worker = self._thread
+        self.enabled = False
         if worker is not None and worker is not threading.current_thread():
             worker.join(timeout=2.0)
         with self._lifecycle_lock:
@@ -158,19 +195,26 @@ class ClipboardMonitor:
     def _monitor_loop(self) -> None:
         """Main loop that polls the clipboard for changes."""
         logger.debug("Clipboard monitor loop started")
-        while not self._stop_event.is_set():
-            try:
-                with self._clipboard_lock:
-                    if self._enabled and not self._suspensions:
-                        current_count = self._get_change_count()
-                        if current_count != self._last_change_count:
-                            self._last_change_count = current_count
-                            self._capture_change(current_count)
+        try:
+            while not self._stop_event.is_set():
+                try:
+                    with self._clipboard_lock:
+                        self._finish_pending_restore()
+                        if self._enabled and not self._suspensions:
+                            current_count = self._get_change_count()
+                            if current_count != self._last_change_count:
+                                self._last_change_count = current_count
+                                self._capture_change(current_count)
 
-            except Exception:
-                logger.exception("Error in clipboard monitor loop")
+                except Exception:
+                    logger.exception("Error in clipboard monitor loop")
 
-            self._stop_event.wait(timeout=self.POLL_INTERVAL)
+                self._stop_event.wait(timeout=self.POLL_INTERVAL)
+        finally:
+            # stop() may have timed out while this worker owned a native read.
+            # Keep the saved copy until that transaction is safe to restore.
+            with self._clipboard_lock:
+                self._finish_pending_restore()
 
         logger.debug("Clipboard monitor loop exited")
 
@@ -206,11 +250,15 @@ class ClipboardMonitor:
         if expected_revision is None:
             expected_revision = self._get_change_count()
         content = self._read_clipboard()
+        if self._restore_pending.is_set():
+            self._finish_pending_restore()
+            return
         if self._get_change_count() != expected_revision:
             return
         # Every stable new copy supersedes the previous stage, including
         # images/empty copies which leave no replacement text to identify it.
         self._stage_generation += 1
+        capture_generation = self._stage_generation
         if not content or not content.text.strip():
             # A later image/empty copy supersedes any older staged text.
             self._saved_clipboard_items = None
@@ -230,7 +278,8 @@ class ClipboardMonitor:
                 return
             # Queue ownership must transfer successfully before consuming a copy.
             # The revision check still protects a newer copy made by the user.
-            if accepted:
+            if (accepted and not self._restore_pending.is_set()
+                    and self._stage_generation == capture_generation):
                 cleared_revision = self._clear_clipboard(expected_revision)
                 if cleared_revision is not None:
                     self._last_change_count = cleared_revision
@@ -245,6 +294,10 @@ class ClipboardMonitor:
                     if data is None or not saved.setData_forType_(data, kind):
                         raise RuntimeError("Could not preserve clipboard content")
                 saved_items.append(saved)
+            if (self._restore_pending.is_set()
+                    or self._stage_generation != capture_generation):
+                self._finish_pending_restore()
+                return
             cleared_revision = self._clear_clipboard(expected_revision)
             if cleared_revision is None:
                 return
@@ -272,6 +325,7 @@ class ClipboardMonitor:
     def trigger_paste(self) -> None:
         """Called when user presses Cmd+V — start typing the staged content."""
         with self._clipboard_lock:
+            self._finish_pending_restore()
             if not self._enabled or self._suspensions:
                 return
             # Cmd+V can arrive before the next polling interval after a new
@@ -297,6 +351,7 @@ class ClipboardMonitor:
                 except Exception:
                     logger.exception("Error in clipboard change callback")
                 finally:
+                    self._finish_pending_restore()
                     owns_stage = (self._stage_generation == stage_generation
                                   and self._owned_empty_revision == owned_revision)
                     if accepted and owns_stage:
