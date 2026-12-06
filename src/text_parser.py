@@ -131,7 +131,8 @@ class TextParser:
     HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
     BLOCK_TAGS = {"p", "div", "blockquote", "section", "article", "header", "footer",
                   "main", "aside", "address", "nav", "figure", "figcaption",
-                  "form", "search", "fieldset", "legend", "dialog", "hgroup"}
+                  "form", "search", "fieldset", "legend", "dialog", "hgroup",
+                  "listing", "xmp", "plaintext"}
     LIST_ITEM_TAG = "li"
     ORDERED_LIST_TAG = "ol"
     UNORDERED_LIST_TAG = "ul"
@@ -205,11 +206,11 @@ class TextParser:
             html = _TextareaProtector(html).protect()
         soup = BeautifulSoup(html, "html.parser", preserve_whitespace_tags={BeautifulSoup.ROOT_TAG_NAME})
 
-        # HTML ignores one line feed immediately after PRE/TEXTAREA starts.
+        # HTML ignores one line feed after PRE/LISTING/TEXTAREA starts.
         # html.parser leaves it in the DOM; do not turn source indentation
         # into an extra Enter. A comment or element first child breaks this
         # rule, and additional newlines remain actual preserved content.
-        for pre in soup.find_all(("pre", "textarea")):
+        for pre in soup.find_all(("pre", "listing", "textarea")):
             first = next(iter(pre.children), None)
             if type(first) is NavigableString:
                 value = re.sub(r"^(?:\r\n?|\n)", "", str(first), count=1)
@@ -667,7 +668,7 @@ class TextParser:
             list_context = "numbered" if tag == "ol" else "bulleted"
         node._ghost_list_counter = list_counter
         fmt = dict(inherited_fmt)
-        if tag in ("pre", "textarea"):
+        if tag in ("pre", "textarea", "listing", "xmp", "plaintext"):
             # These elements' defaults override inherited whitespace modes.
             # Its explicit inline white-space declaration is considered below.
             fmt["preformatted"] = True
