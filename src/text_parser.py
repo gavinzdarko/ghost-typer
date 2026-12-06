@@ -5,9 +5,11 @@ Parses HTML/rich text clipboard content into TextSegment objects with formatting
 from __future__ import annotations
 
 import logging
+from html import escape
 from html.parser import HTMLParser
 import re
 from typing import Optional
+from uuid import uuid4
 
 from bs4 import BeautifulSoup, Comment, Declaration, Doctype, NavigableString, ProcessingInstruction, Tag
 
@@ -17,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 class _TextareaProtector(HTMLParser):
-    """Protect literal textarea markup on Python versions lacking RCDATA support.
+    """Preserve literal textarea and raw text across HTMLParser versions.
 
     Use the tokenizer so comments, quoted attributes and script data cannot
     accidentally introduce a textarea. Leave character references untouched:
@@ -28,12 +30,34 @@ class _TextareaProtector(HTMLParser):
         (*HTMLParser.CDATA_CONTENT_ELEMENTS, "xmp", "iframe", "noembed", "noframes",
          "textarea", "title")
     ))
+    RAW_TAGS = {"xmp", "plaintext", "iframe", "noembed", "noframes"}
 
     def __init__(self, source: str):
         super().__init__(convert_charrefs=False)
         self.source = source
         self.line_starts = [0] + [m.end() for m in re.finditer("\n", source)]
         self.replacements = []
+        # Parse escaped raw bodies inside ordinary temporary elements. Using
+        # their real names would leave entities escaped on newer tokenizers
+        # while older ones would parse the same bodies as markup. Restore the
+        # names before applying any visibility/layout rules to the DOM.
+        suffix = uuid4().hex
+        self.raw_tag_names = {f"ghost-raw-{tag}-{suffix}": tag for tag in self.RAW_TAGS}
+        self._raw_names = {tag: name for name, tag in self.raw_tag_names.items()}
+
+    def _replace_opening(self, tag: str, token: str) -> None:
+        line, column = self.getpos()
+        start = self.line_starts[line - 1] + column
+        if tag in self.RAW_TAGS:
+            token = "<" + self._raw_names[tag] + token[len(tag) + 1:]
+        self.replacements.append((start, start + len(self.get_starttag_text()), token))
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.RAW_TAGS:
+            self._replace_opening(tag, self.get_starttag_text())
+            # Older HTMLParser versions do not enter plaintext mode at all.
+            if tag == "plaintext":
+                self.set_cdata_mode(tag)
 
     def handle_startendtag(self, tag, attrs):
         # HTML raw-text elements and TEXTAREA are not void elements: the
@@ -42,16 +66,16 @@ class _TextareaProtector(HTMLParser):
         # tokenizer span so a quoted '/>' attribute value stays untouched.
         if tag in self.CDATA_CONTENT_ELEMENTS or tag == "plaintext":
             token = self.get_starttag_text()
-            line, column = self.getpos()
-            start = self.line_starts[line - 1] + column
-            self.replacements.append((start, start + len(token), token[:-2] + ">"))
+            self._replace_opening(tag, token[:-2] + ">")
             self.set_cdata_mode(tag)
         else:
             super().handle_startendtag(tag, attrs)
 
     def set_cdata_mode(self, elem, *args, **kwargs):
         if elem == "plaintext":
-            return super().set_cdata_mode(elem, *args, **kwargs)
+            self.cdata_elem = elem
+            self.interesting = re.compile(r"\Z")
+            return
         self.cdata_elem = elem
         self.interesting = re.compile(
             r"</" + re.escape(elem) + r"(?=[\t\n\f\r />])", re.I | re.ASCII
@@ -87,7 +111,8 @@ class _TextareaProtector(HTMLParser):
             if char == ">":
                 line, column = self.getpos()
                 start = self.line_starts[line - 1] + column
-                self.replacements.append((start, start + end + 1 - i, f"</{elem}>"))
+                name = self._raw_names.get(elem, elem)
+                self.replacements.append((start, start + end + 1 - i, f"</{name}>"))
                 self.clear_cdata_mode()
                 return end + 1
             if unquoted:
@@ -105,7 +130,11 @@ class _TextareaProtector(HTMLParser):
         return -1
 
     def handle_data(self, data: str) -> None:
-        if self.cdata_elem == "textarea" and "<" in data:
+        if self.cdata_elem in self.RAW_TAGS:
+            line, column = self.getpos()
+            start = self.line_starts[line - 1] + column
+            self.replacements.append((start, start + len(data), escape(data, quote=False)))
+        elif self.cdata_elem == "textarea" and "<" in data:
             line, column = self.getpos()
             start = self.line_starts[line - 1] + column
             self.replacements.append((start, start + len(data), data.replace("<", "&lt;")))
@@ -114,7 +143,7 @@ class _TextareaProtector(HTMLParser):
         self.feed(self.source)
         self.close()
         # Older HTMLParser releases leave an unclosed raw-text body buffered.
-        if self.cdata_elem == "textarea" and self.rawdata:
+        if (self.cdata_elem == "textarea" or self.cdata_elem in self.RAW_TAGS) and self.rawdata:
             self.handle_data(self.rawdata)
         pieces = []
         end = 0
@@ -131,7 +160,8 @@ class TextParser:
     HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
     BLOCK_TAGS = {"p", "div", "blockquote", "section", "article", "header", "footer",
                   "main", "aside", "address", "nav", "figure", "figcaption",
-                  "form", "search", "fieldset", "legend", "dialog", "hgroup"}
+                  "form", "search", "fieldset", "legend", "dialog", "hgroup",
+                  "listing", "xmp", "plaintext"}
     LIST_ITEM_TAG = "li"
     ORDERED_LIST_TAG = "ol"
     UNORDERED_LIST_TAG = "ul"
@@ -200,16 +230,22 @@ class TextParser:
         # Newer tokenizers understand RCDATA but still treat HTML raw-text
         # start tags ending in '/>' as empty elements. Normalize those tokens
         # on both versions; ordinary native-tokenizer input needs no extra pass.
+        protector = None
         if ("textarea" not in getattr(HTMLParser, "RCDATA_CONTENT_ELEMENTS", ())
-                or "/>" in html):
-            html = _TextareaProtector(html).protect()
+                or "/>" in html
+                or re.search(r"<(?:xmp|plaintext|iframe|noembed|noframes)(?=[\t\n\f\r />])", html, re.I)):
+            protector = _TextareaProtector(html)
+            html = protector.protect()
         soup = BeautifulSoup(html, "html.parser", preserve_whitespace_tags={BeautifulSoup.ROOT_TAG_NAME})
+        if protector is not None:
+            for raw in soup.find_all(protector.raw_tag_names):
+                raw.name = protector.raw_tag_names[raw.name]
 
-        # HTML ignores one line feed immediately after PRE/TEXTAREA starts.
+        # HTML ignores one line feed after PRE/LISTING/TEXTAREA starts.
         # html.parser leaves it in the DOM; do not turn source indentation
         # into an extra Enter. A comment or element first child breaks this
         # rule, and additional newlines remain actual preserved content.
-        for pre in soup.find_all(("pre", "textarea")):
+        for pre in soup.find_all(("pre", "listing", "textarea")):
             first = next(iter(pre.children), None)
             if type(first) is NavigableString:
                 value = re.sub(r"^(?:\r\n?|\n)", "", str(first), count=1)
@@ -667,7 +703,7 @@ class TextParser:
             list_context = "numbered" if tag == "ol" else "bulleted"
         node._ghost_list_counter = list_counter
         fmt = dict(inherited_fmt)
-        if tag in ("pre", "textarea"):
+        if tag in ("pre", "textarea", "listing", "xmp", "plaintext"):
             # These elements' defaults override inherited whitespace modes.
             # Its explicit inline white-space declaration is considered below.
             fmt["preformatted"] = True
