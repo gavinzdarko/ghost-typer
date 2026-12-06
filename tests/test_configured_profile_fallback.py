@@ -1,4 +1,5 @@
 from unittest.mock import Mock, patch
+from concurrent.futures import wait
 from types import SimpleNamespace
 import json
 
@@ -66,7 +67,7 @@ def test_real_generator_failures_preserve_the_personal_profile(failure, rebuild)
         assert again.keystroke.finger_pinky_multiplier == 1.7
         assert generator._client.messages.create.call_count == 2  # One call per session, no retry.
     finally:
-        target._profile_executor.shutdown(wait=True)
+        assert not wait(target._profile_futures, timeout=2).not_done
 
 
 @pytest.mark.parametrize('payload', [

@@ -1,4 +1,5 @@
 import threading
+from concurrent.futures import wait
 from unittest.mock import Mock, patch
 
 from orchestrator_support import Orchestrator
@@ -35,7 +36,7 @@ def test_cancellation_does_not_wait_for_api_and_prevents_call_pileup():
     finally:
         release.set()
         thread.join(2)
-        obj._profile_executor.shutdown(wait=True)
+        assert not wait(obj._profile_futures, timeout=2).not_done
 
 
 def test_one_failed_profile_does_not_abort_behavior_or_typing():
@@ -47,4 +48,4 @@ def test_one_failed_profile_does_not_abort_behavior_or_typing():
         assert isinstance(profile, TypingProfile)
         assert behavior == {'word_speeds': []}
     finally:
-        obj._profile_executor.shutdown(wait=True)
+        assert not wait(obj._profile_futures, timeout=2).not_done
