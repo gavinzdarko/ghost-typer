@@ -1,7 +1,15 @@
 """Legacy preformatted HTML keeps its visible code and block structure."""
 import pytest
+from html.parser import HTMLParser
 
 from src.text_parser import TextParser
+
+
+@pytest.fixture(autouse=True, params=[False, True], ids=['native', 'legacy-tokenizer'])
+def tokenizer_version(request, monkeypatch):
+    if request.param:
+        monkeypatch.setattr(HTMLParser, 'CDATA_CONTENT_ELEMENTS', ('script', 'style'))
+        monkeypatch.setattr(HTMLParser, 'RCDATA_CONTENT_ELEMENTS', (), raising=False)
 
 
 def text(source):
@@ -56,3 +64,15 @@ def test_raw_text_keeps_initial_newline_markup_and_character_references(tag):
 
 def test_listing_still_parses_its_inline_descendants():
     assert text('<listing>  <b>a</b>\n  <i>b</i></listing>') == '  a\n  b'
+
+
+@pytest.mark.parametrize('tag', ['xmp', 'noembed', 'noframes'])
+@pytest.mark.parametrize('opening,closing', [('>', '>'), ('/>', '/>'), ('>', ' ignored=">">')])
+def test_visible_raw_bodies_keep_literal_markup_and_entities(tag, opening, closing):
+    source = f'<{tag} style="display:inline"{opening}a <b>b</b> &amp;</{tag}{closing}<p>after</p>'
+    assert text(source) == 'a <b>b</b> &amp;\nafter'
+
+
+@pytest.mark.parametrize('opening', ['>', '/>'])
+def test_plaintext_never_recognizes_an_apparent_end_tag(opening):
+    assert text(f'<plaintext{opening}a</plaintext><b>tail</b>&amp;') == 'a</plaintext><b>tail</b>&amp;'
