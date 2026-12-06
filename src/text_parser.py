@@ -466,9 +466,9 @@ class TextParser:
         until_found = str(node.get("hidden", "")).lower() == "until-found"
         if until_found and TextParser._content_visibility_mode(node) == "hidden":
             return True
-        # RP parentheses are a fallback for browsers without ruby layout.
-        # Like closed dialogs, their UA display:none can be overridden inline.
-        default_hidden = node.name == "rp" or (node.has_attr("hidden") and not until_found) or (
+        # Browser-hidden alternatives and ruby fallback parentheses have an
+        # overridable UA display:none, just like ordinary hidden elements.
+        default_hidden = node.name in {"rp", "datalist", "noembed", "noframes"} or (node.has_attr("hidden") and not until_found) or (
             node.name == "dialog" and not node.has_attr("open"))
         display = TextParser._inline_display(node)
         if display is None:
