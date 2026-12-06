@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+from concurrent.futures import Future
 from copy import deepcopy
 import threading
 import time
@@ -108,7 +109,6 @@ class Orchestrator:
 
         # Behavioral content (AI-generated, or empty dict)
         self._behavioral_content: dict = {}
-        self._profile_executor = None
         self._profile_futures = set()
 
         # Stats
@@ -176,9 +176,8 @@ class Orchestrator:
         # before cancellation observes an idle session.
         self.disable()
         self.clipboard_monitor.stop()
-        if self._profile_executor is not None:
-            self._profile_executor.shutdown(wait=False, cancel_futures=True)
-            self._profile_executor = None
+        for future in self._profile_futures:
+            future.cancel()
         logger.info("Orchestrator stopped")
 
     def enable(self) -> None:
@@ -820,25 +819,46 @@ class Orchestrator:
             if self.state != OrchestratorState.IDLE:
                 self.state = OrchestratorState.IDLE
 
+    def _submit_profile_request(self, request, text: str) -> Future:
+        """Run bounded session work without an interpreter-exit worker join.
+
+        Cancelling a running Future cannot stop an SDK request. A daemon worker
+        lets Quit finish even when that request has not released its socket.
+        """
+        future = Future()
+        self._profile_futures.add(future)
+
+        def run() -> None:
+            if not future.set_running_or_notify_cancel():
+                return
+            try:
+                result = request(text)
+            except BaseException as exc:
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
+
+        try:
+            threading.Thread(target=run, name="ProfileRequest", daemon=True).start()
+        except Exception as exc:
+            future.set_exception(exc)
+        return future
+
     def _generate_session_behaviors(self, text: str) -> tuple[TypingProfile, dict]:
         """Fall back independently on failure and release cancelled sessions promptly.
 
         At most two calls stay in flight, including calls abandoned by a cancelled
         session. Their late results never mutate a subsequent session's profile.
         """
-        from concurrent.futures import ThreadPoolExecutor
-
         generator = self.ai_profile_generator
         defaults = (deepcopy(self._baseline_profile), {})
         if (not generator.is_enabled or self._cancel_event.is_set()
                 or any(not future.done() for future in self._profile_futures)):
             return defaults
-        if self._profile_executor is None:
-            self._profile_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="Profile")
+        self._profile_futures.clear()
         started = time.monotonic()
-        profile = self._profile_executor.submit(generator.generate_profile, text)
-        behavior = self._profile_executor.submit(generator.generate_behavioral_content, text)
-        self._profile_futures = {profile, behavior}
+        profile = self._submit_profile_request(generator.generate_profile, text)
+        behavior = self._submit_profile_request(generator.generate_behavioral_content, text)
         pending = {profile: (0, 35.0), behavior: (1, 50.0)}
         results = list(defaults)
         try:
