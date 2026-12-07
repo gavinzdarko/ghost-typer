@@ -587,7 +587,7 @@ class TypingEngine:
             self.state.in_burst = False
             self.state.burst_remaining = 0
             self.state.burst_total = 0
-        self.state.words_since_pause = 0
+            self.state.words_since_pause = 0
 
     def on_peek(self) -> None:
         """Reset the peek counter after a screen-check pause."""
