@@ -269,8 +269,7 @@ class TextParser:
             if tag.attrs is not None and self._is_hidden(tag):
                 tag.decompose()
             elif tag.attrs is not None:
-                mode = self._inline_keyword(tag.get("style", ""), "content-visibility",
-                                            {"visible", "hidden", "auto"})
+                mode = self._content_visibility_mode(tag)
                 if mode == "hidden" and self._content_visibility_applies(tag):
                     # The container still creates its own block boundary.
                     tag.clear()
@@ -485,7 +484,7 @@ class TextParser:
 
     @staticmethod
     def _content_visibility_mode(node: Tag) -> str:
-        """Resolve literal overrides of the hidden-until-found UA default."""
+        """Resolve literal content visibility, including explicit inheritance."""
         mode = TextParser._inline_keyword(node.get("style", ""), "content-visibility",
                                           {"visible", "hidden", "auto"})
         if mode == "inherit":
