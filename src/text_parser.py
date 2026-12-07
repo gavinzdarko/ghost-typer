@@ -265,11 +265,12 @@ class TextParser:
         # Remove hidden subtrees before walking their descendants.
         # Decomposition also clears descendants'
         # attributes, so skip those entries in the original traversal snapshot.
+        content_visibility_cache: dict[int, str] = {}
         for tag in soup.find_all(True):
-            if tag.attrs is not None and self._is_hidden(tag):
+            if tag.attrs is not None and self._is_hidden(tag, content_visibility_cache):
                 tag.decompose()
             elif tag.attrs is not None:
-                mode = self._content_visibility_mode(tag)
+                mode = self._content_visibility_mode(tag, content_visibility_cache)
                 if mode == "hidden" and self._content_visibility_applies(tag):
                     # The container still creates its own block boundary.
                     tag.clear()
@@ -483,23 +484,31 @@ class TextParser:
         return max(enumerate(valid), key=lambda item: (item[1][0], item[0]))[1][1]
 
     @staticmethod
-    def _content_visibility_mode(node: Tag) -> str:
+    def _content_visibility_mode(node: Tag, cache: Optional[dict[int, str]] = None) -> str:
         """Resolve literal content visibility, including explicit inheritance."""
+        # The filtering pass visits parents first. Reuse computed values for
+        # inherit chains rather than rescanning every ancestor for each child.
+        if cache is not None and id(node) in cache:
+            return cache[id(node)]
         mode = TextParser._inline_keyword(node.get("style", ""), "content-visibility",
                                           {"visible", "hidden", "auto"})
         if mode == "inherit":
-            return (TextParser._content_visibility_mode(node.parent)
+            mode = (TextParser._content_visibility_mode(node.parent, cache)
                     if isinstance(node.parent, Tag) else "visible")
-        if mode is None or mode in ("revert", "revert-layer"):
-            return "hidden" if str(node.get("hidden", "")).lower() == "until-found" else "visible"
-        return "visible" if mode in ("initial", "unset") else mode
+        elif mode is None or mode in ("revert", "revert-layer"):
+            mode = "hidden" if str(node.get("hidden", "")).lower() == "until-found" else "visible"
+        elif mode in ("initial", "unset"):
+            mode = "visible"
+        if cache is not None:
+            cache[id(node)] = mode
+        return mode
 
     @staticmethod
-    def _is_hidden(node: Tag) -> bool:
+    def _is_hidden(node: Tag, content_visibility_cache: Optional[dict[int, str]] = None) -> bool:
         # Ordinary hidden is a UA display default. Until-found instead defaults
         # to content-visibility:hidden, which author CSS can also override.
         until_found = str(node.get("hidden", "")).lower() == "until-found"
-        if until_found and TextParser._content_visibility_mode(node) == "hidden":
+        if until_found and TextParser._content_visibility_mode(node, content_visibility_cache) == "hidden":
             return True
         # Browser-hidden alternatives and ruby fallback parentheses have an
         # overridable UA display:none, just like ordinary hidden elements.

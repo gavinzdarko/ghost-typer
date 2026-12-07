@@ -66,3 +66,35 @@ def test_visible_descendant_cannot_restore_contents_of_a_skipped_ancestor():
             '<span style="display:inline-block;content-visibility:inherit">'
             '<span style="content-visibility:visible">Secret</span></span></span>After')
     assert parse(html) == 'BeforeVisibleAfter'
+
+
+@pytest.mark.parametrize('until_found', [False, True])
+def test_inheritance_resolution_work_is_linear_in_nested_elements(monkeypatch, until_found):
+    depth = 200
+    attribute = ' hidden="until-found"' if until_found else ''
+    html = ('<span style="content-visibility:visible">'
+            + f'<span{attribute} style="content-visibility:inherit">' * depth
+            + 'Visible' + '</span>' * (depth + 1))
+    original = TextParser._inline_keyword
+    visibility_reads = 0
+
+    def read(style, prop, keywords):
+        nonlocal visibility_reads
+        if prop == 'content-visibility':
+            visibility_reads += 1
+        return original(style, prop, keywords)
+
+    monkeypatch.setattr(TextParser, '_inline_keyword', staticmethod(read))
+    assert parse(html) == 'Visible'
+    # Count semantic property reads instead of relying on wall-clock timing.
+    assert visibility_reads <= 4 * (depth + 1)
+
+
+def test_visibility_cache_cannot_leak_between_clipboard_documents():
+    parser = TextParser()
+    for value, expected in [('hidden', 'BeforeVisibleAfter'),
+                            ('visible', 'BeforeVisibleSecretAfter'),
+                            ('hidden', 'BeforeVisibleAfter')]:
+        html = source('display:inline-block;content-visibility:inherit',
+                      f'content-visibility:{value}')
+        assert ''.join(segment.text for segment in parser.parse(html, is_html=True)) == expected
