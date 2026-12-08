@@ -68,6 +68,7 @@ class ClipboardMonitor:
         self._suspensions = 0
         self._thread: Optional[threading.Thread] = None
         self._lifecycle_lock = threading.Lock()
+        self._starting = False
         self._stop_event = threading.Event()
         self._last_change_count: int = 0
         # Staged content: captured on copy, triggered on Cmd+V
@@ -160,21 +161,36 @@ class ClipboardMonitor:
     def start(self) -> None:
         """Start the clipboard monitoring background thread."""
         with self._lifecycle_lock:
-            if self._thread and self._thread.is_alive():
+            if self._starting or (self._thread and self._thread.is_alive()):
                 logger.warning("Clipboard monitor already running or still stopping")
                 return
 
+            # Reserve startup while the native read runs without this lock.
+            # stop() can publish its event promptly, but another start must not
+            # clear that event until this read has relinquished ownership.
+            self._starting = True
             self._stop_event.clear()
+        try:
             # Capture the current clipboard so startup ignores existing content.
-            self._last_change_count = self._get_change_count()
-            worker = threading.Thread(target=self._monitor_loop, daemon=True, name="ClipboardMonitor")
-            self._thread = worker
-            try:
-                worker.start()
-            except Exception:
-                self._thread = None
+            current_count = self._get_change_count()
+            with self._lifecycle_lock:
+                if self._stop_event.is_set():
+                    return
+                self._last_change_count = current_count
+                worker = threading.Thread(target=self._monitor_loop, daemon=True, name="ClipboardMonitor")
+                self._thread = worker
+                try:
+                    worker.start()
+                except Exception:
+                    self._thread = None
+                    raise
+        except BaseException:
+            with self._lifecycle_lock:
                 self._stop_event.set()
-                raise
+            raise
+        finally:
+            with self._lifecycle_lock:
+                self._starting = False
         logger.info("Clipboard monitor started")
 
     def stop(self) -> None:
