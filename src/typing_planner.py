@@ -36,6 +36,46 @@ from .planned_text import PlannedText, replace_known_span
 _WORD_RE = re.compile(r"\w+")
 _WORD_WRAPPERS = ".,!?;:()[]{}<>\"'“”‘’«»…—–"
 
+
+class _SourceTiming:
+    """Index ordinary source timing before corrections split lexical words.
+
+    Correction gestures keep their own timing. Slicing only copies the source
+    text being emitted, rather than rebuilding a full token for every typo.
+    """
+
+    def __init__(self, actions: list[TypingAction]):
+        self.actions = actions
+        self.positions = []
+        self.length = 0
+        for action in actions:
+            self.positions.append(self.length)
+            if isinstance(action, TypeText):
+                self.length += len(action.text)
+
+    def slice(self, start: int, end: int) -> list[TypingAction]:
+        result = []
+        first = max(0, bisect_left(self.positions, start) - 1)
+        for index in range(first, len(self.actions)):
+            action = self.actions[index]
+            position = self.positions[index]
+            if position > end or (position == end and end != self.length):
+                break
+            if isinstance(action, TypeText):
+                left, right = max(start, position), min(end, position + len(action.text))
+                if left < right:
+                    result.append(TypeText(text=action.text[left - position:right - position],
+                                           speed_multiplier=action.speed_multiplier))
+            elif start <= position:
+                result.append(action)
+        return result
+
+    def pauses_at(self, position: int) -> list[TypingAction]:
+        return [self.actions[index]
+                for index in range(bisect_left(self.positions, position),
+                                   bisect_right(self.positions, position))
+                if isinstance(self.actions[index], Pause)]
+
 # Google Docs keyboard shortcuts (macOS)
 FORMAT_SHORTCUTS: dict[str, tuple[str, ...]] = {
     "bold": ("cmd", "b"),
@@ -921,6 +961,14 @@ class TypingPlanner:
                                     if pos > 0 and char == " "
                                     and self.engine.should_thinking_pause()}
 
+        # A typo can split a word into fragments which no longer match the AI
+        # word/syllable maps. Resolve those maps once against complete source
+        # tokens; corrections retain their separate reflex/cognitive timing.
+        source_timing = (_SourceTiming(self._build_word_speed_actions(text))
+                         if any(self._behavioral_content.get(key) for key in
+                                ("word_speed_map", "word_difficulty_ratings", "syllable_boundaries"))
+                         else None)
+
         i = 0
         while i < len(text):
             self._check_cancelled()
@@ -970,6 +1018,8 @@ class TypingPlanner:
 
             # Check for single-char mistake (adjacent key misclick)
             if i in mistake_positions:
+                if source_timing is not None:
+                    actions.extend(source_timing.pauses_at(i))
                 mistake_actions, mistake_chars, uncorrected = self._build_mistake(text, i)
                 if uncorrected:
                     # Anchor to the actual emitted action. Replay moves this
@@ -1005,7 +1055,8 @@ class TypingPlanner:
             if run_text:
                 # --- Word speed + Quote detection (Features 1, 2, 10) ---
                 # Split run into words and assign per-word speed multipliers
-                word_actions = self._build_word_speed_actions(run_text)
+                word_actions = (source_timing.slice(run_start, i) if source_timing is not None
+                                else self._build_word_speed_actions(run_text))
                 actions.extend(word_actions)
                 char_count += len(run_text)
 
