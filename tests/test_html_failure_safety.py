@@ -4,10 +4,9 @@ import pytest
 from src.text_parser import TextParser
 
 
-def test_deep_html_is_rejected_instead_of_typing_tags_and_metadata():
+def test_deep_html_types_visible_content_without_tags_or_metadata():
     html = "<head><title>Private metadata</title></head>" + "<span>" * 1200 + "Visible" + "</span>" * 1200
-    with pytest.raises(ValueError, match="Copy as plain text"):
-        TextParser().parse(html, is_html=True)
+    assert "".join(segment.text for segment in TextParser().parse(html, is_html=True)) == "Visible"
 
 
 def test_parser_failure_does_not_feed_raw_html_to_plaintext_fallback():

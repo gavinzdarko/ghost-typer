@@ -419,16 +419,38 @@ class TextParser:
         return max(enumerate(candidates), key=lambda item: (item[1][0], item[0]))[1][1]
 
     @staticmethod
+    def _display_source(node: Tag) -> tuple[Tag, Optional[str]]:
+        """Resolve explicit display inheritance once per node, without recursion.
+
+        The DOM is private to one parse and styles no longer change here.
+        Retain the source node as well as its literal value: an omitted or
+        reverted declaration uses that ancestor's HTML display default.
+        """
+        pending = []
+        while True:
+            cached = node.__dict__.get("_ghost_display_source")
+            if cached is not None:
+                result = cached
+                break
+            pending.append(node)
+            display = TextParser._inline_display(node)
+            if display != "inherit" or not isinstance(node.parent, Tag):
+                result = (node, display)
+                break
+            node = node.parent
+        for descendant in pending:
+            descendant._ghost_display_source = result
+        return result
+
+    @staticmethod
     def _content_visibility_applies(node: Tag) -> bool:
         """Recognize containment-capable boxes from HTML defaults/inline CSS.
 
         Ordinary inline text and display:contents cannot skip their contents.
         Unknown display modes stay visible rather than silently dropping text.
         """
-        display = TextParser._inline_display(node)
+        node, display = TextParser._display_source(node)
         if display is not None:
-            if display == "inherit":
-                return isinstance(node.parent, Tag) and TextParser._content_visibility_applies(node.parent)
             if display not in ("revert", "revert-layer"):
                 # Multi-keyword display accepts either token order. Normalize
                 # the outer/inner roles before testing containment capability.
@@ -524,9 +546,7 @@ class TextParser:
     @staticmethod
     def _has_list_marker(node: Tag) -> bool:
         """Only list-item boxes generate a marker, including inherited display."""
-        display = TextParser._inline_display(node)
-        if display == "inherit" and isinstance(node.parent, Tag):
-            return TextParser._has_list_marker(node.parent)
+        node, display = TextParser._display_source(node)
         if display is None or display in ("revert", "revert-layer"):
             return node.name == TextParser.LIST_ITEM_TAG
         return "list-item" in display.split()
@@ -608,16 +628,14 @@ class TextParser:
         This only determines generated outer separators; descendants retain
         their own layout and whitespace behavior.
         """
+        node, display = TextParser._display_source(node)
         default_inline = node.name not in (TextParser.BLOCK_TAGS | TextParser.HEADING_TAGS | {
             "html", "body", "pre", "details", "summary", "ul", "ol", "li",
             "menu", "dl", "dt", "dd", "table", "tr", "td", "th", "caption",
             "form", "fieldset", "legend", "dialog", "search", "hgroup",
         })
-        display = TextParser._inline_display(node)
         if display is None:
             return default_inline
-        if display == "inherit" and isinstance(node.parent, Tag):
-            return TextParser._has_inline_outer_display(node.parent)
         if display in ("revert", "revert-layer"):
             return default_inline
         return "inline" in display.split() or display in {"inline", "inline-block", "inline-flex", "inline-grid",
@@ -679,7 +697,25 @@ class TextParser:
         list_context: Optional[str],
         list_counter: Optional[list[int | str]],
     ) -> None:
-        """Recursively walk the DOM tree building TextSegments."""
+        """Walk enter/child/exit steps with an explicit stack of DOM iterators."""
+        stack = [self._walk_node_steps(node, inherited_fmt, segments, list_context, list_counter)]
+        while stack:
+            try:
+                child, fmt, context, counter = next(stack[-1])
+            except StopIteration:
+                stack.pop()
+            else:
+                stack.append(self._walk_node_steps(child, fmt, segments, context, counter))
+
+    def _walk_node_steps(
+        self,
+        node: Tag | NavigableString,
+        inherited_fmt: dict,
+        segments: list[TextSegment],
+        list_context: Optional[str],
+        list_counter: Optional[list[int | str]],
+    ):
+        """Emit this node's segments and yield each child before its exit."""
         if isinstance(node, (Comment, Declaration, Doctype, ProcessingInstruction)):
             return
         if isinstance(node, NavigableString):
@@ -808,7 +844,7 @@ class TextParser:
             if not visibility_hidden and list_marker:
                 segments.append(TextSegment(text=prefix, formatting=dict(fmt, list_prefix=True)))
             for child in node.children:
-                self._walk_node(child, fmt, segments, list_context, list_counter)
+                yield child, fmt, list_context, list_counter
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             return
@@ -825,7 +861,7 @@ class TextParser:
             fmt["bold"] = True
             segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             for child in node.children:
-                self._walk_node(child, fmt, segments, list_context, list_counter)
+                yield child, fmt, list_context, list_counter
             segments.append(TextSegment(text="\n\n", formatting={"paragraph_break": True}))
             return
 
@@ -837,7 +873,7 @@ class TextParser:
 
             segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             for child in node.children:
-                self._walk_node(child, fmt, segments, list_context, list_counter)
+                yield child, fmt, list_context, list_counter
             segments.append(TextSegment(text="\n\n", formatting={"paragraph_break": True}))
             return
 
@@ -865,7 +901,7 @@ class TextParser:
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             for child in node.children:
-                self._walk_node(child, fmt, segments, list_context=list_context, list_counter=list_counter)
+                yield child, fmt, list_context, list_counter
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             return
@@ -874,7 +910,7 @@ class TextParser:
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             for child in node.children:
-                self._walk_node(child, fmt, segments, list_context=list_context, list_counter=list_counter)
+                yield child, fmt, list_context, list_counter
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             return
@@ -886,7 +922,7 @@ class TextParser:
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             for child in node.children:
-                self._walk_node(child, fmt, segments, list_context, list_counter)
+                yield child, fmt, list_context, list_counter
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"paragraph_break": True}))
             return
@@ -897,21 +933,21 @@ class TextParser:
             if tag == "dd" and not inline_container:
                 segments.append(TextSegment(text="  ", formatting={}))
             for child in node.children:
-                self._walk_node(child, fmt, segments, list_context, list_counter)
+                yield child, fmt, list_context, list_counter
             if not inline_container:
                 segments.append(TextSegment(text="\n", formatting={"linebreak": True}))
             return
 
         if tag in ("td", "th"):
             for child in node.children:
-                self._walk_node(child, fmt, segments, list_context, list_counter)
+                yield child, fmt, list_context, list_counter
             if not inline_container:
                 segments.append(TextSegment(text=" ", formatting={}))
             return
 
-        # Default: recurse into children
+        # Default: visit children in source order
         for child in node.children:
-            self._walk_node(child, fmt, segments, list_context, list_counter)
+            yield child, fmt, list_context, list_counter
 
     @staticmethod
     def _ordered_marker(number: int, marker_type: str) -> str:
