@@ -110,6 +110,7 @@ class Orchestrator:
         # Behavioral content (AI-generated, or empty dict)
         self._behavioral_content: dict = {}
         self._profile_futures = set()
+        self._profile_generation = 0
 
         # Stats
         self._current_word_count = 0
@@ -176,7 +177,9 @@ class Orchestrator:
         # before cancellation observes an idle session.
         self.disable()
         self.clipboard_monitor.stop()
-        for future in self._profile_futures:
+        with self._session_lock:
+            futures = tuple(self._profile_futures)
+        for future in futures:
             future.cancel()
         logger.info("Orchestrator stopped")
 
@@ -683,6 +686,7 @@ class Orchestrator:
             if pending is not None:
                 self._apply_settings(pending)
                 self._pending_settings = None
+            self._profile_generation = getattr(self, "_profile_generation", 0) + 1
             self._cancel_event.clear()
             self.state = OrchestratorState.PLANNING
             try:
@@ -826,11 +830,25 @@ class Orchestrator:
         lets Quit finish even when that request has not released its socket.
         """
         future = Future()
-        self._profile_futures.add(future)
+        with self._session_lock:
+            self._profile_futures.add(future)
+            generation = self._profile_generation
+            if self._cancel_event.is_set() or getattr(self, "_sessions_disabled", False):
+                future.cancel()
+                # No worker will acknowledge this cancellation to wait().
+                future.set_running_or_notify_cancel()
+                return future
 
         def run() -> None:
-            if not future.set_running_or_notify_cancel():
-                return
+            # Authorize immediately before entering the generator, not when
+            # scheduling its daemon. A queued worker may outlive cancellation
+            # and even a later session clearing the shared cancellation event.
+            with self._session_lock:
+                if (generation != self._profile_generation or self._cancel_event.is_set()
+                        or getattr(self, "_sessions_disabled", False)):
+                    future.cancel()
+                if not future.set_running_or_notify_cancel():
+                    return
             try:
                 result = request(text)
             except BaseException as exc:
@@ -841,7 +859,8 @@ class Orchestrator:
         try:
             threading.Thread(target=run, name="ProfileRequest", daemon=True).start()
         except Exception as exc:
-            future.set_exception(exc)
+            if future.set_running_or_notify_cancel():
+                future.set_exception(exc)
         return future
 
     def _generate_session_behaviors(self, text: str) -> tuple[TypingProfile, dict]:
