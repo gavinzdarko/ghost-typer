@@ -88,6 +88,10 @@ that profile. Recordings without measured spaces export 0; raw pause counts
 remain in the analysis. Midword pauses are approximated at word boundaries.
 Other pause types and AI profiles can change the overall playback pattern.
 
+Native profiler WPM curves retain at most 10,000 ten-second windows. Longer
+recordings sample those windows evenly across the session to bound analysis
+time and export size. Ordinary recordings keep the five-second sampling step.
+
 ### Build as App (optional)
 
 To create a standalone `Ghost Typer.app`:
