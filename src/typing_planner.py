@@ -1008,6 +1008,8 @@ class TypingPlanner:
 
             # Check for whole-word misspelling at this position
             if i in word_misspells:
+                if source_timing is not None:
+                    actions.extend(source_timing.pauses_at(i))
                 wrong, correct, word_len = word_misspells[i]
                 misspell_actions, extra_skip = self._build_word_misspelling(wrong, correct, text[i + word_len:])
                 actions.extend(misspell_actions)
