@@ -260,6 +260,7 @@ PARAGRAPH_PAUSE_THRESHOLD = 3.0  # seconds
 SENTENCE_PAUSE_THRESHOLD = 1.0
 THINKING_PAUSE_THRESHOLD = 0.5
 BURST_SPEED_RATIO = 0.65  # intervals below this * median = "burst"
+MAX_ROLLING_WINDOWS = 10_000
 
 
 class TypingAnalyzer:
@@ -285,6 +286,7 @@ class TypingAnalyzer:
         timestamps = [event.timestamp for event in self.events]
         if (not all(math.isfinite(timestamp) for timestamp in timestamps)
                 or any(b < a for a, b in zip(timestamps, timestamps[1:]))
+                or not math.isfinite(timestamps[-1] - timestamps[0])
                 or timestamps[-1] <= timestamps[0]):
             raise ValueError("Recording timestamps must be finite, ordered, and span positive time.")
         if not any(not event.is_backspace and len(event.char) == 1 for event in self.events):
@@ -487,14 +489,21 @@ class TypingAnalyzer:
 
         window = 10.0  # seconds
         start = typing_events[0].timestamp
-        end = typing_events[-1].timestamp
+        duration = typing_events[-1].timestamp - start
+        if not math.isfinite(duration) or duration < window:
+            return
 
         # The recorder supplies events in time order. Slide both edges once
         # instead of rescanning the full recording for every five-second step.
-        char_times = [e.timestamp for e in typing_events if len(e.char) == 1]
+        # A relative clock advances even when absolute timestamps are too
+        # large to represent a five-second increment. Sparse long recordings
+        # retain a bounded, evenly spaced sample across the whole session.
+        char_times = [e.timestamp - start for e in typing_events if len(e.char) == 1]
+        window_count = int((duration - window) // 5) + 1
+        stride = max(1, (window_count + MAX_ROLLING_WINDOWS - 1) // MAX_ROLLING_WINDOWS)
         left = right = 0
-        t = start
-        while t + window <= end:
+        for index in range(0, window_count, stride):
+            t = index * 5.0
             while left < len(char_times) and char_times[left] < t:
                 left += 1
             right = max(left, right)
@@ -503,7 +512,6 @@ class TypingAnalyzer:
             chars_in_window = right - left
             wpm = (chars_in_window / 5) / (window / 60)
             self.rolling_wpms.append(wpm)
-            t += 5.0  # step by 5 seconds
 
     def _build_profile(self) -> dict:
         """Build the final profile from all collected stats."""
