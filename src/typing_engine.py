@@ -551,10 +551,12 @@ class TypingEngine:
         self.state.chars_typed += 1
         self.state.chars_since_peek += 1
         if char.isspace():
+            completed_word = bool(self.state.current_word)
             self.state.current_word = ""
-            self.state.words_since_pause += 1
-            self._refresh_effective_wpm()
-            self.maybe_start_burst()
+            if completed_word:
+                self.state.words_since_pause += 1
+                self._refresh_effective_wpm()
+                self.maybe_start_burst()
         else:
             self.state.current_word = (self.state.current_word + char)[-256:]
         self.update_fatigue()

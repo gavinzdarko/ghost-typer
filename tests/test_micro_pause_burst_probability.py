@@ -16,6 +16,7 @@ def runtime(threshold):
     engine = TypingEngine(Settings(fatigue_enabled=False))
     engine.profile.pauses.thinking_pause_clamp_min = threshold
     engine.state.words_since_pause = 15
+    engine.state.current_word = 'word'
     # Between the default ordinary (.025) and post-rest (.10) probabilities.
     engine._rng.random = Mock(return_value=.05)
     return target, engine
