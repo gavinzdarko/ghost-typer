@@ -587,7 +587,7 @@ class TextParser:
         return max(enumerate(candidates), key=lambda item: (item[1][0], item[0]))[1][1]
 
     @staticmethod
-    def _list_marker_type(node: Tag) -> str:
+    def _list_marker_type(node: Tag, cache: Optional[dict[int, str]] = None) -> str:
         """Resolve supported inline marker literals and HTML presentational hints.
 
         list-style-type inherits, but nested OL/UL elements have their own
@@ -599,27 +599,42 @@ class TextParser:
                     "lower-roman", "upper-roman"}
         hints = {"1": "decimal", "a": "lower-alpha", "A": "upper-alpha",
                  "i": "lower-roman", "I": "upper-roman"}
+        pending = []
+        result = 'disc'
         while isinstance(node, Tag):
+            if cache is not None and id(node) in cache:
+                result = cache[id(node)]
+                break
+            pending.append(node)
             value = TextParser._inline_list_marker_type(node.get("style", ""), keywords)
             if value == "initial":
-                return "disc"
+                result = "disc"
+                break
             if value in ("inherit", "unset"):
                 node = node.parent
                 continue
             if value in keywords:
-                return value
+                result = value
+                break
             if value not in ("revert", "revert-layer"):
                 hint = node.get("type")
                 if node.name in ("ol", "li") and hint in hints:
-                    return hints[hint]
+                    result = hints[hint]
+                    break
                 if node.name in ("ul", "li") and hint in ("disc", "circle", "square"):
-                    return hint
+                    result = hint
+                    break
             if node.name == "ol":
-                return "decimal"
+                result = "decimal"
+                break
             if node.name in ("ul", "menu"):
-                return "disc"
+                result = "disc"
+                break
             node = node.parent
-        return "disc"
+        if cache is not None:
+            for descendant in pending:
+                cache[id(descendant)] = result
+        return result
 
     @staticmethod
     def _has_inline_outer_display(node: Tag) -> bool:
@@ -698,14 +713,18 @@ class TextParser:
         list_counter: Optional[list[int | str]],
     ) -> None:
         """Walk enter/child/exit steps with an explicit stack of DOM iterators."""
-        stack = [self._walk_node_steps(node, inherited_fmt, segments, list_context, list_counter)]
+        # Inherited marker declarations are immutable during this private DOM
+        # walk. Share their resolution among siblings without retaining nodes
+        # or cached styles after this parse completes.
+        marker_cache: dict[int, str] = {}
+        stack = [self._walk_node_steps(node, inherited_fmt, segments, list_context, list_counter, marker_cache)]
         while stack:
             try:
                 child, fmt, context, counter = next(stack[-1])
             except StopIteration:
                 stack.pop()
             else:
-                stack.append(self._walk_node_steps(child, fmt, segments, context, counter))
+                stack.append(self._walk_node_steps(child, fmt, segments, context, counter, marker_cache))
 
     def _walk_node_steps(
         self,
@@ -714,6 +733,7 @@ class TextParser:
         segments: list[TextSegment],
         list_context: Optional[str],
         list_counter: Optional[list[int | str]],
+        marker_cache: dict[int, str],
     ):
         """Emit this node's segments and yield each child before its exit."""
         if isinstance(node, (Comment, Declaration, Doctype, ProcessingInstruction)):
@@ -827,7 +847,7 @@ class TextParser:
                                        if list_context == "numbered" and tag == self.LIST_ITEM_TAG
                                        else next_number)
                     number = list_counter[0]
-                marker_type = self._list_marker_type(node)
+                marker_type = self._list_marker_type(node, marker_cache)
                 marker_codes = {"decimal": "1", "lower-alpha": "a", "upper-alpha": "A",
                                 "lower-latin": "a", "upper-latin": "A",
                                 "lower-roman": "i", "upper-roman": "I"}
