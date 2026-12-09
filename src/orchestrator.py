@@ -971,7 +971,9 @@ class Orchestrator:
 
             # Peek pause: peeker looks up at screen periodically to check output
             if engine.should_peek_pause():
-                simulator.wait(engine.peek_pause_duration())
+                self._execute_pause(engine.peek_pause_duration(), engine, simulator)
+                if self._cancel_event.is_set() or not simulator.is_active:
+                    return prev_char
                 engine.on_peek()
 
             delay = engine.delay_for_keystroke(char, prev_char) / action.speed_multiplier
