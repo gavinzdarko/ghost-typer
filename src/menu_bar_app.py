@@ -338,7 +338,13 @@ class GhostTyperApp(rumps.App):
                 finally:
                     if (resume_after and self.orchestrator._simulator is simulator
                             and self.orchestrator.state == OrchestratorState.PAUSED):
-                        self.orchestrator.resume()
+                        if getattr(self.orchestrator, '_menu_open', False):
+                            # resume() waits for menu dismissal. Return this
+                            # automatic pause to the delegate so a menu that
+                            # closes after the dialog can finish the resume.
+                            self._menu_auto_paused = True
+                        else:
+                            self.orchestrator.resume()
 
         except BlockingIOError:
             self.orchestrator.notification_service.notify_error(
