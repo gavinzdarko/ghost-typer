@@ -18,7 +18,7 @@ def modal_method():
 
 
 def app(state):
-    orch = Mock(state=state, _simulator=object())
+    orch = Mock(state=state, _simulator=object(), _menu_open=False)
     orch.clipboard_monitor.suspended.return_value = nullcontext()
     orch.pause.side_effect = lambda: setattr(orch, 'state', OrchestratorState.PAUSED)
     return SimpleNamespace(orchestrator=orch)
