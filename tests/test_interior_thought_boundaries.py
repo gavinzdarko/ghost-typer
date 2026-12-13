@@ -150,3 +150,31 @@ def test_boundary_index_is_shared_across_segments_and_refreshed_after_remap(monk
     p._remap_source_annotations('word', 'longword', 0)
     p._break_into_chunks('longword')
     assert len(sorted_sources) == 2
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('separator,boundary_offset', [('\n', 0), ('\n\n', 0), ('\n\n', 1), ('  \n\n', 0)])
+def test_paragraph_whitespace_normalizes_before_optional_rewrite_splitting(enabled, separator, boundary_offset):
+    prefix = 'First paragraph.'
+    text = prefix + separator + 'Second paragraph.'
+    p = planner([len(prefix) + boundary_offset])
+    if enabled:
+        p._ai_rewriter = Mock(is_enabled=True)
+        p.engine.should_rewrite = lambda _: False
+    plan = p.plan([TextSegment(text)])
+    assert thought_positions(plan.actions) == ([len(prefix + separator)], text)
+    assert p._char_position == len(text)
+    assert plan.total_characters == len(text)
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_final_segment_whitespace_does_not_move_thought_to_another_segment(enabled):
+    # Normalization uses the complete current segment. A trailing boundary
+    # with no following token has no safe token target in that source scope.
+    first, last = 'First paragraph.  ', 'Second paragraph.'
+    p = planner([len(first) - 1])
+    if enabled:
+        p._ai_rewriter = Mock(is_enabled=True)
+        p.engine.should_rewrite = lambda _: False
+    plan = p.plan([TextSegment(first), TextSegment(last)])
+    assert thought_positions(plan.actions) == ([], first + last)

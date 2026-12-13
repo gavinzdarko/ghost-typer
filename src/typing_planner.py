@@ -767,12 +767,9 @@ class TypingPlanner:
             self._indexed_thought_boundaries = self._thought_boundaries
         return self._sorted_thought_boundaries
 
-    def _break_into_chunks(self, text: str, text_offset: int = 0,
-                           *, thought_positions: list[int] | None = None) -> list[_Chunk]:
-        """Split text into sentence / phrase / paragraph chunks."""
-        chunks: list[_Chunk] = []
-        positions = (self._thought_position_index()
-                     if thought_positions is None else thought_positions)
+    def _normalize_thought_positions(self, text: str, text_offset: int) -> list[int]:
+        """Resolve safe token starts against a complete source segment."""
+        positions = self._thought_position_index()
         lo = bisect_left(positions, text_offset)
         hi = bisect_left(positions, text_offset + len(text))
         thought_starts = set()
@@ -790,11 +787,25 @@ class TypingPlanner:
                 local = position - text_offset
                 word_index = bisect_right(starts, local) - 1
                 if word_index >= 0 and local < words[word_index].end():
-                    thought_starts.add(starts[word_index])
+                    thought_starts.add(text_offset + starts[word_index])
                 elif word_index + 1 < len(words):
-                    thought_starts.add(starts[word_index + 1])
-        thought_start_set = thought_starts
-        thought_starts = sorted(thought_starts)
+                    thought_starts.add(text_offset + starts[word_index + 1])
+        return sorted(thought_starts)
+
+    def _break_into_chunks(self, text: str, text_offset: int = 0,
+                           *, thought_positions: list[int] | None = None) -> list[_Chunk]:
+        """Split text into sentence / phrase / paragraph chunks.
+
+        Optional positions are already normalized against the complete segment,
+        so paragraph slices must not resolve whitespace offsets independently.
+        """
+        chunks: list[_Chunk] = []
+        positions = (self._normalize_thought_positions(text, text_offset)
+                     if thought_positions is None else thought_positions)
+        lo = bisect_left(positions, text_offset)
+        hi = bisect_left(positions, text_offset + len(text))
+        thought_starts = [position - text_offset for position in positions[lo:hi]]
+        thought_start_set = set(thought_starts)
 
         # Split on paragraph boundaries (double newline or single newline)
         paragraphs = re.split(r"(\n+)", text)
@@ -865,7 +876,7 @@ class TypingPlanner:
             return self._break_into_chunks(text, text_offset)
         result = []
         offset = text_offset
-        thought_positions = self._thought_position_index()
+        thought_positions = self._normalize_thought_positions(text, text_offset)
         for paragraph in re.split(r"(\n+)", text):
             paragraph_start = offset
             chunks = self._break_into_chunks(paragraph, offset, thought_positions=thought_positions)
