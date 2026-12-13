@@ -26,6 +26,15 @@ def test_native_widget_preserves_surrounding_label_and_whitespace(tag):
 
 
 @pytest.mark.parametrize('tag', ['progress', 'meter'])
+@pytest.mark.parametrize('preformatted', [False, True])
+def test_native_widget_preserves_its_own_block_boundaries(tag, preformatted):
+    source = f'Before<{tag} style="display:block">Legacy fallback</{tag}>After'
+    if preformatted:
+        source = f'<pre>{source}</pre>'
+    assert text(source) == 'Before\n\nAfter'
+
+
+@pytest.mark.parametrize('tag', ['progress', 'meter'])
 def test_native_widget_markup_remains_literal_in_plain_text_mode(tag):
     source = f'<{tag}>literal markup</{tag}>'
     assert TextParser().parse(source)[0].text == source

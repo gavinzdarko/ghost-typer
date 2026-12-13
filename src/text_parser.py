@@ -209,9 +209,9 @@ class TextParser:
     # Tags whose content should be removed entirely
     STRIP_TAGS = {"script", "style", "noscript", "svg", "math", "head", "title", "meta", "link", "base", "template",
                   # Modern interactive browsers render these as embedded
-                  # content or native widgets, never their literal fallback
-                  # descendants. Do not type hidden messages or fetch resources.
-                  "iframe", "canvas", "audio", "video", "progress", "meter"}
+                  # content, never their literal fallback descendants. Do not
+                  # type hidden fallback messages or fetch external resources.
+                  "iframe", "canvas", "audio", "video"}
 
     # Regex for citation-like <sup> content: [1], [a], [1][2], [edit], etc.
     _SUP_CITATION_RE = re.compile(r"^\s*(?:\[[\d\w,\s]+\]\s*)+$")
@@ -274,6 +274,12 @@ class TextParser:
                 if mode == "hidden" and self._content_visibility_applies(tag):
                     # The container still creates its own block boundary.
                     tag.clear()
+
+        # Native bars and gauges hide their legacy fallback descendants, but
+        # their own boxes can still create boundaries (e.g. display:block).
+        # Keep the wrapper so the ordinary CSS-aware walk retains that layout.
+        for widget in soup.find_all(("progress", "meter")):
+            widget.clear()
 
         # Strip tags that should always be removed
         for tag in soup.find_all(self.STRIP_TAGS):
