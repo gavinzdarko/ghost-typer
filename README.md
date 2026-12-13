@@ -36,17 +36,20 @@ the Tesseract executable). Development checks use `pip3 install '.[dev]'`.
 
 ### Configure API Key
 
-You have three options (checked in this order):
+You have three options (highest priority first):
 
 1. **Settings UI** — click the menu bar icon > Settings > Anthropic API Key. The masked field starts blank; Save replaces the saved key, and saving blank clears it so the environment key is used. Cancel keeps the current key.
-2. **`.env` file** — create a `.env` file in the project root:
-   ```
-   ANTHROPIC_API_KEY=sk-ant-...
-   ```
-3. **Environment variable** — export it in your shell:
+2. **Environment variable** — export it in your shell before starting the app:
    ```bash
    export ANTHROPIC_API_KEY=sk-ant-...
    ```
+3. **`.env` file** — create a `.env` file in the project root:
+   ```
+   ANTHROPIC_API_KEY=sk-ant-...
+   ```
+   The file supplies the key only when `ANTHROPIC_API_KEY` is absent from the
+   app's environment. It does not replace an exported value. Restart the app
+   after changing the environment variable or `.env` file.
 
 ### Run
 
