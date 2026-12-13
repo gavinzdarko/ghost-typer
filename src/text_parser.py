@@ -275,6 +275,12 @@ class TextParser:
                     # The container still creates its own block boundary.
                     tag.clear()
 
+        # Native bars and gauges hide their legacy fallback descendants, but
+        # their own boxes can still create boundaries (e.g. display:block).
+        # Keep the wrapper so the ordinary CSS-aware walk retains that layout.
+        for widget in soup.find_all(("progress", "meter")):
+            widget.clear()
+
         # Strip tags that should always be removed
         for tag in soup.find_all(self.STRIP_TAGS):
             # Removing a head also removes its descendants; skip detached
