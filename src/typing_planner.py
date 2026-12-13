@@ -245,6 +245,8 @@ class TypingPlanner:
         self._draft_cache: dict[tuple[str, str], str | None] = {}
         self._draft_requests = 0
         self._thought_boundaries: set[int] = set()  # char positions of thought boundaries
+        self._indexed_thought_boundaries: set[int] | None = None
+        self._sorted_thought_boundaries: list[int] = []
         self._human_errors = HumanErrors(
             enabled=ai_enabled, api_key=api_key,
             misspelling_rate=self.settings.error_rate,
@@ -757,9 +759,42 @@ class TypingPlanner:
     # Text chunking
     # ------------------------------------------------------------------
 
-    def _break_into_chunks(self, text: str, text_offset: int = 0) -> list[_Chunk]:
+    def _thought_position_index(self) -> list[int]:
+        # Detection and grammar remapping replace the boundary set. Reuse one
+        # sorted index until that source changes, including across segments.
+        if self._indexed_thought_boundaries is not self._thought_boundaries:
+            self._sorted_thought_boundaries = sorted(self._thought_boundaries)
+            self._indexed_thought_boundaries = self._thought_boundaries
+        return self._sorted_thought_boundaries
+
+    def _break_into_chunks(self, text: str, text_offset: int = 0,
+                           *, thought_positions: list[int] | None = None) -> list[_Chunk]:
         """Split text into sentence / phrase / paragraph chunks."""
         chunks: list[_Chunk] = []
+        positions = (self._thought_position_index()
+                     if thought_positions is None else thought_positions)
+        lo = bisect_left(positions, text_offset)
+        hi = bisect_left(positions, text_offset + len(text))
+        thought_starts = set()
+        if lo < hi:
+            # Model offsets may land inside a word or Unicode grapheme. Pause
+            # before its complete whitespace token so word timing, syllables
+            # and whole-word corrections keep their original source scope.
+            # Whitespace offsets advance to the next token; repeated offsets
+            # in one token share one pause. Scan source once, not per offset.
+            words = list(re.finditer(r"\S+", text))
+            starts = [word.start() for word in words]
+            for index, position in enumerate(positions[lo:hi]):
+                if index % 256 == 0:
+                    self._check_cancelled()
+                local = position - text_offset
+                word_index = bisect_right(starts, local) - 1
+                if word_index >= 0 and local < words[word_index].end():
+                    thought_starts.add(starts[word_index])
+                elif word_index + 1 < len(words):
+                    thought_starts.add(starts[word_index + 1])
+        thought_start_set = thought_starts
+        thought_starts = sorted(thought_starts)
 
         # Split on paragraph boundaries (double newline or single newline)
         paragraphs = re.split(r"(\n+)", text)
@@ -782,23 +817,28 @@ class TypingPlanner:
 
                 is_last_sentence = s_idx == len(sentences) - 1
 
-                # Detect thought boundary via AI-detected positions
-                sentence_global_pos = text_offset + text.find(sentence, char_pos)
-                starts_new_thought = sentence_global_pos in self._thought_boundaries
-
                 # Further split long sentences into phrases
                 phrases = self._split_into_phrases(sentence)
+                phrase_start = char_pos
 
                 for ph_idx, phrase in enumerate(phrases):
                     if not phrase:
                         continue
                     is_last_phrase = ph_idx == len(phrases) - 1
-                    chunks.append(_Chunk(
-                        text=phrase,
-                        is_sentence_end=is_last_phrase and not is_last_sentence,
-                        is_paragraph_end=is_last_phrase and is_last_sentence,
-                        is_thought_boundary=starts_new_thought and ph_idx == 0,
-                    ))
+                    phrase_end = phrase_start + len(phrase)
+                    first = bisect_right(thought_starts, phrase_start)
+                    last = bisect_left(thought_starts, phrase_end)
+                    cuts = [phrase_start, *thought_starts[first:last], phrase_end]
+                    for fragment_start, fragment_end in zip(cuts, cuts[1:]):
+                        self._check_cancelled()
+                        at_end = fragment_end == phrase_end and is_last_phrase
+                        chunks.append(_Chunk(
+                            text=phrase[fragment_start - phrase_start:fragment_end - phrase_start],
+                            is_sentence_end=at_end and not is_last_sentence,
+                            is_paragraph_end=at_end and is_last_sentence,
+                            is_thought_boundary=fragment_start in thought_start_set,
+                        ))
+                    phrase_start = phrase_end
 
                 char_pos = text.find(sentence, char_pos) + len(sentence)
 
@@ -825,9 +865,10 @@ class TypingPlanner:
             return self._break_into_chunks(text, text_offset)
         result = []
         offset = text_offset
+        thought_positions = self._thought_position_index()
         for paragraph in re.split(r"(\n+)", text):
             paragraph_start = offset
-            chunks = self._break_into_chunks(paragraph, offset)
+            chunks = self._break_into_chunks(paragraph, offset, thought_positions=thought_positions)
             offset += len(paragraph)
             if not paragraph.strip():
                 result.extend(chunks)
