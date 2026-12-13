@@ -21,10 +21,12 @@ Pointer presses also end measured typing runs because they can move the caret
 or change fields. Pointer movement and releases do not interrupt typing.
 
 Usage:
-    python3 typing_profiler.py [--prompt FILE]
+    python3 typing_profiler.py [--prompt FILE] [--freeform]
 
-    --prompt FILE   Show text from FILE for you to type (optional).
-                    Without this, you type freely (freeform mode).
+    With no options, show the built-in typing prompt.
+    --prompt FILE   Show text from FILE instead of the built-in prompt.
+    --freeform      Skip the built-in prompt and type freely.
+                    An explicit --prompt FILE takes precedence over --freeform.
 """
 
 from __future__ import annotations
