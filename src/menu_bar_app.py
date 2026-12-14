@@ -98,6 +98,8 @@ class GhostTyperApp(rumps.App):
         # Auto-pause tracking
         self._menu_auto_paused = False
         self._settings_modal_active = False
+        self._enable_pending = False
+        self._enable_revision = 0
 
         # Set up menu delegate to pause typing while dropdown is open
         self._menu_delegate = _MenuDelegate.alloc().init()
@@ -448,9 +450,57 @@ class GhostTyperApp(rumps.App):
 
     # ── Menu callbacks ──
 
+    def _request_enable(self, on_enabled=None) -> None:
+        """Keep AppKit responsive while the pasteboard baseline is read."""
+        if not self._ensure_hotkeys_ready():
+            return
+        self._enable_revision = getattr(self, '_enable_revision', 0) + 1
+        revision = self._enable_revision
+        self._enable_pending = True
+        self._toggle_item.title = "Turn OFF"
+        self._status_item.title = "Status: Starting"
+
+        def complete(success):
+            def update():
+                if self._shutting_down or revision != self._enable_revision:
+                    return
+                self._enable_pending = False
+                # Controls can fail while the native read is pending.
+                if success and self._hotkey_listener.health != "ready":
+                    self.orchestrator.disable(blocking=False)
+                    success_now = False
+                else:
+                    success_now = success and self.orchestrator.is_enabled
+                if success_now:
+                    self._toggle_item.title = "Turn OFF"
+                    self._status_item.title = "Status: Idle"
+                    self.icon = ICON_IDLE
+                    if on_enabled:
+                        on_enabled()
+                else:
+                    self._toggle_item.title = "Turn ON"
+                    self._status_item.title = "Status: Off"
+                    self.icon = ICON_OFF
+                    self.orchestrator.notification_service.notify_error(
+                        "Clipboard capture could not start. Check keyboard controls and choose Turn ON to retry."
+                    )
+            self._run_on_main(update)
+
+        try:
+            admitted = self.orchestrator.request_enable(complete)
+        except Exception:
+            logger.exception("Could not start clipboard enable worker")
+            admitted = False
+        if not admitted:
+            complete(False)
+
     def _toggle(self, sender: rumps.MenuItem) -> None:
-        """Toggle the app ON/OFF."""
-        if self.orchestrator.is_enabled:
+        """Toggle the app ON/OFF, including cancellation of a pending ON."""
+        if self._shutting_down:
+            return
+        if self.orchestrator.is_enabled or getattr(self, '_enable_pending', False):
+            self._enable_revision = getattr(self, '_enable_revision', 0) + 1
+            self._enable_pending = False
             self.orchestrator.disable(blocking=False)
             sender.title = "Turn ON"
             self._status_item.title = "Status: Off"
@@ -458,12 +508,7 @@ class GhostTyperApp(rumps.App):
             self._stop_animation()
             self._progress_overlay.hide()
         else:
-            if not self._ensure_hotkeys_ready():
-                return
-            self.orchestrator.enable()
-            sender.title = "Turn OFF"
-            self._status_item.title = "Status: Idle"
-            self.icon = ICON_IDLE
+            self._request_enable()
 
     def _pause_resume(self, sender: rumps.MenuItem) -> None:
         """Pause or resume current typing."""
@@ -495,16 +540,16 @@ class GhostTyperApp(rumps.App):
             self._table_run_item.title = "Run Table (0 items)"
             self._status_item.title = "Status: Idle" if self.orchestrator.is_enabled else "Status: Off"
         else:
-            # Turn on — also enable the app if it's off
+            def enable_table():
+                self.orchestrator.enable_table_fill()
+                sender.state = 1
+                self._status_item.title = f"Table Fill: {self.orchestrator.table_queue_count()} items queued"
+
             if not self.orchestrator.is_enabled:
-                if not self._ensure_hotkeys_ready():
-                    return
-                self.orchestrator.enable()
-                self._toggle_item.title = "Turn OFF"
-                self.icon = ICON_IDLE
-            self.orchestrator.enable_table_fill()
-            sender.state = 1
-            self._status_item.title = f"Table Fill: {self.orchestrator.table_queue_count()} items queued"
+                if not getattr(self, '_enable_pending', False):
+                    self._request_enable(enable_table)
+                return
+            enable_table()
 
     def _run_table_fill(self, _sender: rumps.MenuItem) -> None:
         """Execute the table fill queue."""

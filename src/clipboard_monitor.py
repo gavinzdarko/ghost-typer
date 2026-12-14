@@ -82,6 +82,7 @@ class ClipboardMonitor:
         self._restore_pending = threading.Event()
         self._enabled_intent_lock = threading.Lock()
         self._enabled_revision = 0
+        self._enable_worker: Optional[threading.Thread] = None
 
     @property
     def enabled(self) -> bool:
@@ -105,22 +106,58 @@ class ClipboardMonitor:
                 finally:
                     self._clipboard_lock.release()
         else:
-            with self._clipboard_lock:
-                self._finish_pending_restore()
-                # A newer OFF may arrive during a native revision read, or
-                # while this older ON waited for transaction ownership.
-                with self._enabled_intent_lock:
-                    if revision != self._enabled_revision:
-                        return
-                current_count = self._get_change_count() if not self._enabled else None
-                with self._enabled_intent_lock:
-                    if revision == self._enabled_revision:
-                        if current_count is not None:
-                            # Copies made while OFF remain ordinary clipboard content.
-                            self._last_change_count = current_count
-                        self._enabled = True
-                self._finish_pending_restore()
-        logger.info("Clipboard monitor %s", "enabled" if value else "disabled")
+            self._complete_enable(revision)
+        logger.info("Clipboard monitor %s", "enabled" if self._enabled else "disabled")
+
+    def _complete_enable(self, revision: int) -> bool:
+        """Read the ON baseline only while this request still owns intent."""
+        with self._clipboard_lock:
+            self._finish_pending_restore()
+            with self._enabled_intent_lock:
+                if revision != self._enabled_revision:
+                    return False
+            current_count = self._get_change_count() if not self._enabled else None
+            with self._enabled_intent_lock:
+                if revision != self._enabled_revision:
+                    return False
+                if current_count is not None:
+                    # Copies made while OFF remain ordinary clipboard content.
+                    self._last_change_count = current_count
+                self._enabled = True
+            self._finish_pending_restore()
+            return self._enabled
+
+    def request_enable(self, on_complete: Callable[[bool], None]) -> bool:
+        """Reserve ON now and read the pasteboard on one bounded daemon worker.
+
+        OFF invalidates the reserved revision even before the worker starts.
+        A blocked native read cannot accumulate workers through repeated retries.
+        """
+        with self._enabled_intent_lock:
+            if self._enable_worker is not None:
+                return False
+            self._enabled_revision += 1
+            revision = self._enabled_revision
+
+            def enable():
+                success = False
+                try:
+                    success = self._complete_enable(revision)
+                except Exception:
+                    logger.exception("Could not enable clipboard monitoring")
+                finally:
+                    with self._enabled_intent_lock:
+                        self._enable_worker = None
+                on_complete(success)
+
+            worker = threading.Thread(target=enable, daemon=True, name="ClipboardEnable")
+            self._enable_worker = worker
+            try:
+                worker.start()
+            except Exception:
+                self._enable_worker = None
+                raise
+        return True
 
     def _finish_pending_restore(self) -> None:
         """Restore after OFF once the caller owns the clipboard transaction."""
