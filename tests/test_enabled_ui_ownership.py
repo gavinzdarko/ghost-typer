@@ -30,6 +30,14 @@ def target(enabled):
         _status_item=SimpleNamespace(title='Status: Idle' if enabled else 'Status: Off'),
         icon='idle' if enabled else 'off', _stop_animation=Mock(),
         _progress_overlay=Mock(), _run_on_main=queued.append)
+    def request_enable(on_enabled=None):
+        orchestrator.enable()
+        app._toggle_item.title = 'Turn OFF'
+        app._status_item.title = 'Status: Idle'
+        app.icon = 'idle'
+        if on_enabled:
+            on_enabled()
+    app._request_enable = request_enable
     app._toggle = lambda sender: method('_toggle')(app, sender)
     return app, queued
 

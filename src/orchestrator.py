@@ -102,6 +102,7 @@ class Orchestrator:
         self._state_revision = 0
         self._state_lock = threading.Lock()
         self._session_lock = threading.RLock()
+        self._enable_revision = 0
         self._typing_thread: Optional[threading.Thread] = None
         self._cancel_event = threading.Event()
         self._simulator: Optional[KeystrokeSimulator] = None
@@ -184,11 +185,48 @@ class Orchestrator:
         logger.info("Orchestrator stopped")
 
     def enable(self) -> None:
-        """Enable clipboard monitoring (app ON)."""
+        """Enable clipboard monitoring synchronously for non-GUI callers."""
+        with self._session_lock:
+            self._enable_revision += 1
+            revision = self._enable_revision
         self.clipboard_monitor.enabled = True
         with self._session_lock:
-            self._sessions_disabled = False
-        logger.info("Ghost Typer enabled")
+            if revision == self._enable_revision and self.is_enabled:
+                self._sessions_disabled = False
+        logger.info("Ghost Typer enable completed")
+
+    def request_enable(self, on_complete) -> bool:
+        """Enable without holding the GUI or session lock during native reads."""
+        with self._session_lock:
+            revision = self._enable_revision + 1
+
+            def complete(success):
+                with self._session_lock:
+                    success = success and revision == self._enable_revision
+                on_complete(success)
+
+            admitted = self.clipboard_monitor.request_enable(complete)
+            if admitted:
+                self._enable_revision = revision
+            return admitted
+
+    def finish_enable(self, *, table_fill: bool = False) -> bool:
+        """Apply the desired capture mode before publishing a prepared ON."""
+        with self._session_lock:
+            with self._table_queue_lock:
+                old_mode = self._table_fill_mode
+                if table_fill:
+                    self._table_fill_mode = True
+                    self.clipboard_monitor._immediate_mode = True
+                success = self.clipboard_monitor.commit_enable()
+                if not success and table_fill:
+                    self._table_fill_mode = old_mode
+                    self.clipboard_monitor._immediate_mode = old_mode
+                if success:
+                    self._sessions_disabled = False
+        if success and table_fill:
+            self._notify_table_queue_change(self.table_queue_count())
+        return success
 
     def disable(self, blocking: bool = True) -> None:
         """Disable clipboard monitoring (app OFF)."""
@@ -198,6 +236,7 @@ class Orchestrator:
         with self._session_lock:
             # A clipboard callback may already own its transaction lock. Fence
             # its later launch before cancellation can observe an idle session.
+            self._enable_revision += 1
             self._sessions_disabled = True
         self.cancel(blocking=blocking)
         self.clipboard_monitor.enabled = False

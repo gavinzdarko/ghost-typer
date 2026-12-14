@@ -104,6 +104,8 @@ def test_all_unhealthy_states_prevent_enable_including_table_autoenable(health):
     app = SimpleNamespace(orchestrator=orch, _hotkey_listener=Mock(health=health,
         failure_message='Controls unavailable'), _hotkey_failure_reported=False)
     app._ensure_hotkeys_ready = lambda: app_method('_ensure_hotkeys_ready')(app)
+    app._request_enable = lambda *args: app_method('_request_enable')(app, *args)
+    app._shutting_down = False
     app_method('_toggle')(app, Mock())
     app_method('_toggle_table_fill')(app, Mock())
     orch.enable.assert_not_called()
