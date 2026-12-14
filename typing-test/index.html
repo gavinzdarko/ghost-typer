@@ -539,6 +539,13 @@ function finish() {
   showSummary();
 }
 
+// The caller already sorted these samples for the remaining summary statistics.
+function sortedMedian(samples, fallback = 0) {
+  if (!samples.length) return fallback;
+  const mid = Math.floor(samples.length / 2);
+  return samples.length % 2 ? samples[mid] : (samples[mid - 1] + samples[mid]) / 2;
+}
+
 // ── Summary ──
 function showSummary() {
   // Canvas sizing needs layout from the visible summary, including after reset.
@@ -552,14 +559,14 @@ function showSummary() {
   // IKI stats
   const sortedIki = [...ikiValues].sort((a,b) => a - b);
   const ikiMean = sortedIki.length > 0 ? sortedIki.reduce((a,b) => a+b, 0) / sortedIki.length : 0;
-  const ikiMedian = sortedIki.length > 0 ? sortedIki[Math.floor(sortedIki.length / 2)] : 0;
+  const ikiMedian = sortedMedian(sortedIki);
   const ikiStd = sortedIki.length > 1 ? Math.sqrt(sortedIki.reduce((s, v) => s + (v - ikiMean) ** 2, 0) / (sortedIki.length - 1)) : 0;
   const ikiMin = sortedIki[0] || 0;
   const ikiMax = sortedIki[sortedIki.length - 1] || 0;
 
   // Backspace stats
   const sortedBs = [...backspaceTimings].sort((a,b) => a - b);
-  const bsMedian = sortedBs.length > 0 ? sortedBs[Math.floor(sortedBs.length / 2)] : 0;
+  const bsMedian = sortedMedian(sortedBs);
   const bsMean = sortedBs.length > 0 ? sortedBs.reduce((a,b) => a+b, 0) / sortedBs.length : 0;
 
   // Correction stats
@@ -836,10 +843,10 @@ function buildConfigJSON() {
 
   const ikiMean = ikiValues.reduce((sum, value) => sum + value, 0) / (ikiValues.length || 1);
   const sortedIki = [...ikiValues].sort((a,b) => a - b);
-  const ikiMedian = sortedIki.length > 0 ? sortedIki[Math.floor(sortedIki.length / 2)] : 200;
+  const ikiMedian = sortedMedian(sortedIki, 200);
 
   const sortedBs = [...backspaceTimings].sort((a,b) => a - b);
-  const bsMedian = sortedBs.length > 0 ? sortedBs[Math.floor(sortedBs.length / 2)] : 50;
+  const bsMedian = sortedMedian(sortedBs, 50);
 
   const corrChars = corrections.map(c => c.charsBeforeNoticing);
   const immediateCorr = corrChars.filter(c => c === 0).length;
