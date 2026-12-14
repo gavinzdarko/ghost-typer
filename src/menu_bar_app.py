@@ -471,14 +471,14 @@ class GhostTyperApp(rumps.App):
                     self.orchestrator.disable(blocking=False)
                     success_now = False
                 else:
-                    success_now = success and self.orchestrator.is_enabled
+                    success_now = success and self.orchestrator.finish_enable(
+                        table_fill=getattr(self, '_table_enable_pending', False))
                 if success_now:
                     self._toggle_item.title = "Turn OFF"
                     self._status_item.title = "Status: Idle"
                     self.icon = ICON_IDLE
                     if getattr(self, '_table_enable_pending', False):
                         self._table_enable_pending = False
-                        self.orchestrator.enable_table_fill()
                         self._table_fill_item.state = 1
                         self._status_item.title = f"Table Fill: {self.orchestrator.table_queue_count()} items queued"
                 else:

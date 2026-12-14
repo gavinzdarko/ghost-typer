@@ -79,6 +79,8 @@ def test_enable_failure_releases_worker_slot_for_retry():
     assert monitor.request_enable(lambda success: (results.append(success), done.set()))
     assert done.wait(2)
     assert results == [False, True]
+    assert not monitor.enabled
+    assert monitor.commit_enable()
     assert monitor._last_change_count == 41
 
 
@@ -132,6 +134,8 @@ def test_rejected_duplicate_request_does_not_cancel_accepted_on():
         release.set()
     assert done.wait(2)
     assert results == [True]
+    assert not app.is_enabled
+    assert app.finish_enable()
     assert not app._sessions_disabled
 
 
@@ -171,7 +175,7 @@ def test_gui_returns_before_native_read_and_delivers_enabled_effects_on_main(com
         assert not app.orchestrator.is_enabled
         assert not app.orchestrator.table_fill_mode
         scheduled.pop()()
-        assert app.orchestrator.is_enabled
+        assert not app.orchestrator.is_enabled
         # Completion cannot mutate AppKit from its background thread.
         assert app._status_item.title == 'Status: Starting'
         queued.pop()()
@@ -237,6 +241,7 @@ def test_async_baseline_preserves_off_copy_and_captures_only_next_copy():
         pb.setString_forType_('copied while off', 'text')
         assert monitor.request_enable(lambda success: done.set())
         assert done.wait(2)
+        assert monitor.commit_enable()
         poll_once(monitor)
         assert pb.stringForType_('text') == 'copied while off'
         assert monitor._staged_content is None
@@ -299,3 +304,45 @@ def test_hotkey_failure_cancels_pending_on_before_worker_publishes_capture():
     app.orchestrator.clipboard_monitor._get_change_count.assert_not_called()
     assert app.orchestrator._sessions_disabled
     assert app._status_item.title == 'Status: Off'
+
+
+def test_pending_table_copies_remain_reachable_across_gui_commit():
+    from test_clipboard_probe import Pasteboard
+    from test_clipboard_restore import pasteboard_patch
+    from test_clipboard_enable_baseline import poll_once
+    app, queued = gui()
+    monitor = app.orchestrator.clipboard_monitor
+    scheduled = []
+    pb = Pasteboard()
+    with pasteboard_patch(pb), patch('src.clipboard_monitor.threading.Thread', side_effect=lambda **kw: (scheduled.append(kw['target']) or Mock())):
+        app._toggle_table_fill(app._table_fill_item)
+        scheduled.pop()()
+        assert not monitor.enabled
+        pb.setString_forType_('first cell', 'text')
+        poll_once(monitor)
+        # Before GUI mode admission, copies remain ordinary clipboard content.
+        assert pb.stringForType_('text') == 'first cell'
+        assert monitor._staged_content is None
+        for update in queued[:]:
+            update()
+        assert monitor.enabled
+        assert app.orchestrator.table_fill_mode
+        poll_once(monitor)
+        assert app.orchestrator.table_queue_count() == 1
+        assert monitor._staged_content is None
+        pb.setString_forType_('second cell', 'text')
+        poll_once(monitor)
+        assert [entry.text for entry in app.orchestrator._table_queue] == ['first cell', 'second cell']
+
+
+def test_off_after_preparation_invalidates_short_commit_without_native_read():
+    monitor = ClipboardMonitor(Mock())
+    done = Event()
+    monitor._get_change_count = Mock(return_value=41)
+    assert monitor.request_enable(lambda success: done.set())
+    assert done.wait(2)
+    assert not monitor.enabled
+    monitor.enabled = False
+    assert not monitor.commit_enable()
+    assert not monitor.enabled
+    monitor._get_change_count.assert_called_once()

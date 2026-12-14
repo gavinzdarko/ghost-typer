@@ -83,6 +83,7 @@ class ClipboardMonitor:
         self._enabled_intent_lock = threading.Lock()
         self._enabled_revision = 0
         self._enable_worker: Optional[threading.Thread] = None
+        self._prepared_enable_revision: int | None = None
 
     @property
     def enabled(self) -> bool:
@@ -109,7 +110,7 @@ class ClipboardMonitor:
             self._complete_enable(revision)
         logger.info("Clipboard monitor %s", "enabled" if self._enabled else "disabled")
 
-    def _complete_enable(self, revision: int) -> bool:
+    def _complete_enable(self, revision: int, *, activate: bool = True) -> bool:
         """Read the ON baseline only while this request still owns intent."""
         with self._clipboard_lock:
             self._finish_pending_restore()
@@ -123,12 +124,15 @@ class ClipboardMonitor:
                 if current_count is not None:
                     # Copies made while OFF remain ordinary clipboard content.
                     self._last_change_count = current_count
-                self._enabled = True
+                if activate:
+                    self._enabled = True
+                else:
+                    self._prepared_enable_revision = revision
             self._finish_pending_restore()
-            return self._enabled
+            return True
 
     def request_enable(self, on_complete: Callable[[bool], None]) -> bool:
-        """Reserve ON now and read the pasteboard on one bounded daemon worker.
+        """Prepare ON on one daemon worker; commit_enable publishes capture later.
 
         OFF invalidates the reserved revision even before the worker starts.
         A blocked native read cannot accumulate workers through repeated retries.
@@ -142,7 +146,7 @@ class ClipboardMonitor:
             def enable():
                 success = False
                 try:
-                    success = self._complete_enable(revision)
+                    success = self._complete_enable(revision, activate=False)
                 except Exception:
                     logger.exception("Could not enable clipboard monitoring")
                 finally:
@@ -158,6 +162,15 @@ class ClipboardMonitor:
                 self._enable_worker = None
                 raise
         return True
+
+    def commit_enable(self) -> bool:
+        """Publish a prepared baseline without native work on the caller thread."""
+        with self._enabled_intent_lock:
+            if self._prepared_enable_revision != self._enabled_revision:
+                return False
+            self._prepared_enable_revision = None
+            self._enabled = True
+            return True
 
     def _finish_pending_restore(self) -> None:
         """Restore after OFF once the caller owns the clipboard transaction."""

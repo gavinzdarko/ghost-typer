@@ -202,16 +202,31 @@ class Orchestrator:
 
             def complete(success):
                 with self._session_lock:
-                    success = (success and revision == self._enable_revision
-                               and self.is_enabled)
-                    if success:
-                        self._sessions_disabled = False
+                    success = success and revision == self._enable_revision
                 on_complete(success)
 
             admitted = self.clipboard_monitor.request_enable(complete)
             if admitted:
                 self._enable_revision = revision
             return admitted
+
+    def finish_enable(self, *, table_fill: bool = False) -> bool:
+        """Apply the desired capture mode before publishing a prepared ON."""
+        with self._session_lock:
+            with self._table_queue_lock:
+                old_mode = self._table_fill_mode
+                if table_fill:
+                    self._table_fill_mode = True
+                    self.clipboard_monitor._immediate_mode = True
+                success = self.clipboard_monitor.commit_enable()
+                if not success and table_fill:
+                    self._table_fill_mode = old_mode
+                    self.clipboard_monitor._immediate_mode = old_mode
+                if success:
+                    self._sessions_disabled = False
+        if success and table_fill:
+            self._notify_table_queue_change(self.table_queue_count())
+        return success
 
     def disable(self, blocking: bool = True) -> None:
         """Disable clipboard monitoring (app OFF)."""
