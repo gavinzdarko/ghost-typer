@@ -138,15 +138,16 @@ def test_rejected_duplicate_request_does_not_cancel_accepted_on():
 def gui():
     tree = ast.parse((Path(__file__).resolve().parents[1] / 'src/menu_bar_app.py').read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'GhostTyperApp')
-    names = {'_request_enable', '_toggle', '_toggle_table_fill'}
+    names = {'_request_enable', '_toggle', '_toggle_table_fill', '_check_hotkey_health'}
     methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
     scope = {'rumps': SimpleNamespace(MenuItem=object), 'ICON_OFF': 'off', 'ICON_IDLE': 'idle', 'logger': Mock()}
     exec(compile(ast.Module(body=methods, type_ignores=[]), '<async GUI>', 'exec'), scope)
     app = SimpleNamespace(orchestrator=orchestrator(), _shutting_down=False,
-        _enable_pending=False, _enable_revision=0, _ensure_hotkeys_ready=lambda: True,
-        _hotkey_listener=SimpleNamespace(health='ready'), _toggle_item=SimpleNamespace(title='Turn ON'),
+        _enable_pending=False, _enable_revision=0, _hotkey_failure_reported=False, _ensure_hotkeys_ready=lambda: True,
+        _hotkey_listener=SimpleNamespace(health='ready', failure_message='Controls stopped'), _toggle_item=SimpleNamespace(title='Turn ON'),
         _status_item=SimpleNamespace(title='Status: Off'), icon='off', _stop_animation=Mock(),
-        _progress_overlay=Mock(), _table_run_item=SimpleNamespace(title='Run Table (0 items)'))
+        _progress_overlay=Mock(), _table_run_item=SimpleNamespace(title='Run Table (0 items)'),
+        _table_fill_item=SimpleNamespace(state=0))
     app.orchestrator.notification_service = Mock()
     queued = []
     app._run_on_main = queued.append
@@ -160,7 +161,7 @@ def test_gui_returns_before_native_read_and_delivers_enabled_effects_on_main(com
     app, queued = gui()
     scheduled = []
     app.orchestrator.clipboard_monitor._get_change_count = lambda: 21
-    sender = SimpleNamespace(state=0)
+    sender = app._table_fill_item
     with patch('src.clipboard_monitor.threading.Thread', side_effect=lambda **kw: (scheduled.append(kw['target']) or Mock())):
         if command == 'ordinary':
             app._toggle(app._toggle_item)
@@ -242,3 +243,59 @@ def test_async_baseline_preserves_off_copy_and_captures_only_next_copy():
         pb.setString_forType_('new copy', 'text')
         poll_once(monitor)
         assert monitor._staged_content.text == 'new copy'
+
+
+@pytest.mark.parametrize('worker_finished', [False, True])
+@pytest.mark.parametrize('cancel_table', [False, True])
+def test_latest_table_intent_survives_ordinary_on_and_delayed_gui_completion(worker_finished, cancel_table):
+    app, queued = gui()
+    scheduled = []
+    app.orchestrator.clipboard_monitor._get_change_count = lambda: 21
+    with patch('src.clipboard_monitor.threading.Thread', side_effect=lambda **kw: (scheduled.append(kw['target']) or Mock())):
+        app._toggle(app._toggle_item)
+        if worker_finished:
+            scheduled.pop()()
+        app._toggle_table_fill(app._table_fill_item)
+        assert app._table_fill_item.state == 1
+        if cancel_table:
+            app._toggle_table_fill(app._table_fill_item)
+            assert app._table_fill_item.state == 0
+        if not worker_finished:
+            scheduled.pop()()
+        for update in queued:
+            update()
+    assert app.orchestrator.table_fill_mode is (not cancel_table)
+    assert app._table_fill_item.state == int(not cancel_table)
+
+
+def test_pending_table_on_can_be_cancelled_before_original_completion():
+    app, queued = gui()
+    scheduled = []
+    app.orchestrator.clipboard_monitor._get_change_count = lambda: 21
+    with patch('src.clipboard_monitor.threading.Thread', side_effect=lambda **kw: (scheduled.append(kw['target']) or Mock())):
+        app._toggle_table_fill(app._table_fill_item)
+        scheduled.pop()()
+        app._toggle_table_fill(app._table_fill_item)
+        for update in queued:
+            update()
+    assert app.orchestrator.is_enabled
+    assert not app.orchestrator.table_fill_mode
+    assert app._table_fill_item.state == 0
+
+
+def test_hotkey_failure_cancels_pending_on_before_worker_publishes_capture():
+    app, queued = gui()
+    scheduled = []
+    app.orchestrator.clipboard_monitor._get_change_count = Mock(return_value=21)
+    with patch('src.clipboard_monitor.threading.Thread', side_effect=lambda **kw: (scheduled.append(kw['target']) or Mock())):
+        app._toggle(app._toggle_item)
+        app._hotkey_listener.health = 'failed'
+        app._check_hotkey_health()
+        assert not app._enable_pending
+        scheduled.pop()()
+        assert not app.orchestrator.is_enabled
+        for update in queued:
+            update()
+    app.orchestrator.clipboard_monitor._get_change_count.assert_not_called()
+    assert app.orchestrator._sessions_disabled
+    assert app._status_item.title == 'Status: Off'
