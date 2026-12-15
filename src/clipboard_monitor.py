@@ -221,12 +221,15 @@ class ClipboardMonitor:
             self._starting = True
             self._stop_event.clear()
         try:
-            # Capture the current clipboard so startup ignores existing content.
-            current_count = self._get_change_count()
+            # OFF startup must reach the menu without waiting on the native
+            # pasteboard. Both ON paths establish their own baseline before
+            # publishing capture; only an already enabled restart needs one.
+            current_count = self._get_change_count() if self._enabled else None
             with self._lifecycle_lock:
                 if self._stop_event.is_set():
                     return
-                self._last_change_count = current_count
+                if current_count is not None:
+                    self._last_change_count = current_count
                 worker = threading.Thread(target=self._monitor_loop, daemon=True, name="ClipboardMonitor")
                 self._thread = worker
                 try:
