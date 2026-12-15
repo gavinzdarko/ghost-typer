@@ -14,8 +14,16 @@ def attempt_start(monitor, errors):
         errors.append(exc)
 
 
-def test_stop_during_initial_native_read_returns_and_fences_late_start():
+def enabled_monitor():
     monitor = ClipboardMonitor(Mock())
+    # Exercise native startup for an already enabled monitor. Normal OFF
+    # startup defers native admission to the separate ON preparation path.
+    monitor._enabled = True
+    return monitor
+
+
+def test_stop_during_initial_native_read_returns_and_fences_late_start():
+    monitor = enabled_monitor()
     entered, release, stopped = Event(), Event(), Event()
     loop = Mock()
     monitor._monitor_loop = loop
@@ -50,7 +58,7 @@ def test_stop_during_initial_native_read_returns_and_fences_late_start():
 
 
 def test_competing_starts_retain_one_startup_until_the_native_read_exits():
-    monitor = ClipboardMonitor(Mock())
+    monitor = enabled_monitor()
     entered, release, competing_done = Event(), Event(), Event()
     reads = []
 
@@ -93,6 +101,7 @@ def test_competing_starts_retain_one_startup_until_the_native_read_exits():
         monitor._stop_event.wait(2)
 
     monitor._monitor_loop = healthy_loop
+    monitor._enabled = True
     monitor.start()
     try:
         assert running.wait(1)
@@ -104,7 +113,7 @@ def test_competing_starts_retain_one_startup_until_the_native_read_exits():
 
 @pytest.mark.parametrize("stop_during_read", [False, True])
 def test_failed_initial_read_releases_startup_ownership_and_allows_retry(stop_during_read):
-    monitor = ClipboardMonitor(Mock())
+    monitor = enabled_monitor()
     entered, release, stopped = Event(), Event(), Event()
     failure = RuntimeError("native pasteboard unavailable")
 
@@ -134,6 +143,7 @@ def test_failed_initial_read_releases_startup_ownership_and_allows_retry(stop_du
     running = Event()
     monitor._get_change_count = lambda: 31
     monitor._monitor_loop = lambda: (running.set(), monitor._stop_event.wait(2))
+    monitor._enabled = True
     monitor.start()
     try:
         assert running.wait(1)
