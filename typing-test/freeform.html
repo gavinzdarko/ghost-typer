@@ -258,7 +258,7 @@ function showResults() {
   ft('t-pauses', [
     ['Pauses >500ms', pauses.length],
     ['Avg duration', Math.round(avg(pauses))+'ms'],
-    ['Longest', Math.round(Math.max(...pauses,0))+'ms'],
+    ['Longest', Math.round(pauses.reduce((maximum, pause) => Math.max(maximum, pause), 0))+'ms'],
   ]);
 
   ft('t-bursts', [
@@ -283,9 +283,9 @@ function showResults() {
     ['error_rate', (errRate).toFixed(3)],
     ['backspace_delay ~', Math.round(bsMed)+'ms'],
     ['burst_length_min', Math.min(3600, Math.max(3, Math.round(avg(bursts.map(b=>b.len)))-2))],
-    ['burst_length_max', Math.min(3600, bursts.length ? Math.max(...bursts.map(b=>b.len))+2 : 15)],
-    ['pause_duration_min', (Math.min(...pauses,1500)/1000).toFixed(1)+'s'],
-    ['pause_duration_max', Math.min(3600, Math.max(...pauses,5000)/1000).toFixed(1)+'s'],
+    ['burst_length_max', Math.min(3600, bursts.length ? bursts.reduce((maximum, burst) => Math.max(maximum, burst.len), -Infinity)+2 : 15)],
+    ['pause_duration_min', (pauses.reduce((minimum, pause) => Math.min(minimum, pause), 1500)/1000).toFixed(1)+'s'],
+    ['pause_duration_max', Math.min(3600, pauses.reduce((maximum, pause) => Math.max(maximum, pause), 5000)/1000).toFixed(1)+'s'],
   ]);
 
   document.getElementById('results').style.display = 'block';
