@@ -642,7 +642,7 @@ function showSummary() {
     ['After Sentences', sentencePauses.length],
     ['Mid-word', midWordPauses.length],
     ['Avg Pause Duration', Math.round(avgPause) + ' ms'],
-    ['Longest Pause', pauses.length > 0 ? Math.round(Math.max(...pauses.map(p => p.duration))) + ' ms' : '0 ms'],
+    ['Longest Pause', pauses.length > 0 ? Math.round(pauses.reduce((maximum, pause) => Math.max(maximum, pause.duration), -Infinity)) + ' ms' : '0 ms'],
   ]);
 
   // Bursts
@@ -650,7 +650,7 @@ function showSummary() {
     ['Burst Count', bursts.length],
     ['Avg Burst Length', Math.round(avgBurstLen) + ' chars'],
     ['Avg Burst IKI', Math.round(avgBurstIki) + ' ms'],
-    ['Fastest Burst IKI', bursts.length > 0 ? Math.round(Math.min(...bursts.map(b => b.avgIki))) + ' ms' : 'N/A'],
+    ['Fastest Burst IKI', bursts.length > 0 ? Math.round(bursts.reduce((minimum, burst) => Math.min(minimum, burst.avgIki), Infinity)) + ' ms' : 'N/A'],
   ]);
 
   // Typos
@@ -761,12 +761,12 @@ function drawLineChart(canvasId, data) {
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
-  const times = data.map(d => d.time);
-  const wpms = data.map(d => d.wpm);
-  const minT = Math.min(...times);
-  const maxT = Math.max(...times);
-  const minW = Math.min(...wpms) - 5;
-  const maxW = Math.max(...wpms) + 5;
+  // Histories can exceed the engine's function-argument limit. Reduce samples
+  // rather than spreading them into Math.min/Math.max (or copying value arrays).
+  const minT = data.reduce((minimum, sample) => Math.min(minimum, sample.time), Infinity);
+  const maxT = data.reduce((maximum, sample) => Math.max(maximum, sample.time), -Infinity);
+  const minW = data.reduce((minimum, sample) => Math.min(minimum, sample.wpm), Infinity) - 5;
+  const maxW = data.reduce((maximum, sample) => Math.max(maximum, sample.wpm), -Infinity) + 5;
 
   function tx(t) { return pad.left + (t - minT) / (maxT - minT || 1) * plotW; }
   function ty(w) { return pad.top + plotH - (w - minW) / (maxW - minW || 1) * plotH; }
@@ -799,8 +799,7 @@ function drawLineChart(canvasId, data) {
   });
 
   // Error rate line (secondary axis)
-  const errs = data.map(d => d.errorRate);
-  const maxE = Math.max(...errs, 0.01);
+  const maxE = data.reduce((maximum, sample) => Math.max(maximum, sample.errorRate), 0.01);
   ctx.strokeStyle = '#f8514966';
   ctx.lineWidth = 2;
   ctx.setLineDash([6, 4]);
@@ -817,8 +816,8 @@ function drawLineChart(canvasId, data) {
   ctx.fillStyle = '#8b949e';
   ctx.font = '20px -apple-system, sans-serif';
   ctx.textAlign = 'center';
-  times.forEach(t => {
-    ctx.fillText(t + 's', tx(t), H - 5);
+  data.forEach(sample => {
+    ctx.fillText(sample.time + 's', tx(sample.time), H - 5);
   });
   ctx.textAlign = 'right';
   for (let i = 0; i <= 4; i++) {
@@ -852,10 +851,10 @@ function buildConfigJSON() {
   const immediateCorr = corrChars.filter(c => c === 0).length;
   const immediatePct = corrections.length > 0 ? immediateCorr / corrections.length : 0.6;
   const avgCharsAfter = corrChars.filter(c => c > 0);
-  const maxCharsAfter = avgCharsAfter.length > 0 ? Math.max(...avgCharsAfter) : 4;
+  const maxCharsAfter = avgCharsAfter.length > 0 ? avgCharsAfter.reduce((maximum, chars) => Math.max(maximum, chars), -Infinity) : 4;
 
   const avgBurstLen = bursts.length > 0 ? Math.round(bursts.reduce((a,b) => a + b.length, 0) / bursts.length) : 10;
-  const maxBurstLen = bursts.length > 0 ? Math.max(...bursts.map(b => b.length)) : 15;
+  const maxBurstLen = bursts.length > 0 ? bursts.reduce((maximum, burst) => Math.max(maximum, burst.length), -Infinity) : 15;
 
   const sentPauses = pauses.filter(p => p.context === 'after-sentence');
   const sentPauseAvg = sentPauses.length > 0 ? sentPauses.reduce((a,p) => a + p.duration, 0) / sentPauses.length / 1000 : 1.5;
