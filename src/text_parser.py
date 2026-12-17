@@ -298,9 +298,11 @@ class TextParser:
                 sup.replace_with("")
 
         self._strip_invisible_text(soup)
-        body = soup.body if soup.body else soup
         segments: list[TextSegment] = []
-        self._walk_node(body, {}, segments, list_context=None, list_counter=None)
+        # Clipboard fragments can include text beside an explicit BODY, and
+        # HTML ancestors can supply inherited whitespace styles. Walk the
+        # sanitized document so neither is discarded by selecting one body.
+        self._walk_node(soup, {}, segments, list_context=None, list_counter=None)
 
         # Strip all formatting from segments — we only want plain text
         for seg in segments:
