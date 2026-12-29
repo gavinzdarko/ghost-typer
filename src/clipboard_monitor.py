@@ -114,6 +114,10 @@ class ClipboardMonitor:
         """Read the ON baseline only while this request still owns intent."""
         with self._clipboard_lock:
             self._finish_pending_restore()
+            if self._restore_pending.is_set():
+                # Keep the unused copy recoverable before admitting a new
+                # capture or staged paste after a native restore failure.
+                return False
             with self._enabled_intent_lock:
                 if revision != self._enabled_revision:
                     return False
@@ -185,6 +189,9 @@ class ClipboardMonitor:
             self._restore_staged_clipboard()
         except Exception:
             # Turning OFF must still reach the orchestrator's cancel path.
+            # Retry on the next safe transaction, including while OFF. The
+            # snapshot remains owned until restored or superseded by a copy.
+            self._restore_pending.set()
             logger.exception("Failed to restore staged clipboard content")
 
     @contextmanager
@@ -382,10 +389,15 @@ class ClipboardMonitor:
         if NSPasteboard is not None and self._owned_empty_revision is not None:
             pb = NSPasteboard.generalPasteboard()
             if pb.changeCount() == self._owned_empty_revision:
-                pb.clearContents()
-                if self._saved_clipboard_items and not pb.writeObjects_(self._saved_clipboard_items):
-                    raise RuntimeError("Could not restore staged clipboard content")
-                self._last_change_count = pb.changeCount()
+                cleared_revision = pb.clearContents()
+                # A failed write must retain the revision of the empty
+                # pasteboard we just wrote, not the earlier capture revision.
+                self._owned_empty_revision = (int(cleared_revision) if cleared_revision is not None
+                                              else pb.changeCount())
+                if pb.changeCount() == self._owned_empty_revision:
+                    if self._saved_clipboard_items and not pb.writeObjects_(self._saved_clipboard_items):
+                        raise RuntimeError("Could not restore staged clipboard content")
+                    self._last_change_count = pb.changeCount()
         self._saved_clipboard_items = None
         self._owned_empty_revision = None
         with self._staged_lock:
