@@ -504,10 +504,15 @@ class Orchestrator:
                 return text != self._CLIPBOARD_SENTINEL and bool(text.strip())
             finally:
                 if owned_revision is not None and pb.changeCount() == owned_revision:
-                    pb.clearContents()
-                    if saved_items and not pb.writeObjects_(saved_items):
-                        raise RuntimeError("Could not restore clipboard after a cell check")
-                    self.clipboard_monitor.acknowledge_change(pb.changeCount())
+                    cleared_revision = pb.clearContents()
+                    restore_revision = (int(cleared_revision) if cleared_revision is not None
+                                        else pb.changeCount())
+                    # The clear itself can overlap a newer user copy. Only the
+                    # revision returned by our clear belongs to this restore.
+                    if pb.changeCount() == restore_revision:
+                        if saved_items and not pb.writeObjects_(saved_items):
+                            raise RuntimeError("Could not restore clipboard after a cell check")
+                        self.clipboard_monitor.acknowledge_change(pb.changeCount())
 
     def _table_fill_pipeline(self, items: list[ClipboardContent], skip_columns: int = 1) -> None:
         """Type each queued item with TAB between them, auto-skipping filled cells."""
