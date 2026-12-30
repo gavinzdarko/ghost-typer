@@ -463,17 +463,11 @@ class TypingPlanner:
                                   for pos, pair in misspell_by_position.items()
                                   if segment_offset <= pos < segment_offset + len(chunk.text)}
             segment_offset += len(chunk.text)
-            # Track sentences and inject periodic thought pauses
+            # Explicit thought boundaries precede their source text and reset
+            # the periodic sentence count.
             if chunk.is_thought_boundary:
                 sentences_since_thought_pause = 0
                 next_thought_pause_at = self._rng.randint(self.profile.pauses.thought_pause_sentences_interval.min, self.profile.pauses.thought_pause_sentences_interval.max)
-            elif not is_separator and (chunk.is_sentence_end or chunk.is_paragraph_end):
-                sentences_since_thought_pause += 1
-                if sentences_since_thought_pause >= next_thought_pause_at:
-                    duration = self._r(self.profile.pauses.thought_pause_duration)
-                    actions.append(Pause(duration=duration, description="Pausing to collect thoughts"))
-                    sentences_since_thought_pause = 0
-                    next_thought_pause_at = self._rng.randint(self.profile.pauses.thought_pause_sentences_interval.min, self.profile.pauses.thought_pause_sentences_interval.max)
 
             # --- Sentence restructuring (Feature 6) ---
             restructured = False
@@ -532,6 +526,17 @@ class TypingPlanner:
             # prefix on every chunk (quadratic for large pastes).
             emitted.apply(actions[applied_actions:])
             applied_actions = len(actions)
+
+            # Count only completed sentences. Scheduling this before typing
+            # the ending chunk pauses a sentence early, or inside a sentence
+            # when its final phrase was split after a comma.
+            if not is_separator and (chunk.is_sentence_end or chunk.is_paragraph_end):
+                sentences_since_thought_pause += 1
+                if sentences_since_thought_pause >= next_thought_pause_at:
+                    duration = self._r(self.profile.pauses.thought_pause_duration)
+                    actions.append(Pause(duration=duration, description="Pausing to collect thoughts"))
+                    sentences_since_thought_pause = 0
+                    next_thought_pause_at = self._rng.randint(self.profile.pauses.thought_pause_sentences_interval.min, self.profile.pauses.thought_pause_sentences_interval.max)
 
             # Proofread at sentence/paragraph boundaries — only if there are real typos to fix
             if (chunk.is_sentence_end or chunk.is_paragraph_end) and emitted.typos:
