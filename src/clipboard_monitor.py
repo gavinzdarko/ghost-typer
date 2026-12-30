@@ -84,6 +84,10 @@ class ClipboardMonitor:
         self._enabled_revision = 0
         self._enable_worker: Optional[threading.Thread] = None
         self._prepared_enable_revision: int | None = None
+        # A failed internal probe restore owns a separate snapshot from the
+        # user's unused staged paste. Only one probe can own a transaction.
+        self._recovery_items = None
+        self._recovery_revision: int | None = None
 
     @property
     def enabled(self) -> bool:
@@ -114,7 +118,7 @@ class ClipboardMonitor:
         """Read the ON baseline only while this request still owns intent."""
         with self._clipboard_lock:
             self._finish_pending_restore()
-            if self._restore_pending.is_set():
+            if self._restore_pending.is_set() or self._recovery_items is not None:
                 # Keep the unused copy recoverable before admitting a new
                 # capture or staged paste after a native restore failure.
                 return False
@@ -170,7 +174,8 @@ class ClipboardMonitor:
     def commit_enable(self) -> bool:
         """Publish a prepared baseline without native work on the caller thread."""
         with self._enabled_intent_lock:
-            if self._prepared_enable_revision != self._enabled_revision:
+            if (self._prepared_enable_revision != self._enabled_revision
+                    or self._recovery_items is not None):
                 return False
             self._prepared_enable_revision = None
             self._enabled = True
@@ -178,6 +183,8 @@ class ClipboardMonitor:
 
     def _finish_pending_restore(self) -> None:
         """Restore after OFF once the caller owns the clipboard transaction."""
+        if not self._retry_internal_restore():
+            return
         with self._enabled_intent_lock:
             if not self._restore_pending.is_set():
                 return
@@ -194,12 +201,50 @@ class ClipboardMonitor:
             self._restore_pending.set()
             logger.exception("Failed to restore staged clipboard content")
 
+    def defer_internal_restore(self, items, owned_revision: int) -> None:
+        """Retain a probe snapshot while its known empty revision is recoverable.
+
+        The caller owns the clipboard transaction. Never replace a pending
+        snapshot: a later probe must wait for recovery or a newer user copy.
+        """
+        with self._clipboard_lock:
+            if self._recovery_items is not None:
+                raise RuntimeError("An internal clipboard restore is already pending")
+            self._recovery_items = items
+            self._recovery_revision = owned_revision
+            self._last_change_count = owned_revision
+
+    def _retry_internal_restore(self) -> bool:
+        """Retry one known-owned empty revision; keep failures for a safe retry."""
+        if self._recovery_items is None:
+            return True
+        try:
+            if NSPasteboard is None:
+                return False
+            pb = NSPasteboard.generalPasteboard()
+            if pb.changeCount() == self._recovery_revision:
+                # The failed probe already cleared this revision. Writing its
+                # retained objects directly avoids another destructive clear.
+                if self._recovery_items and not pb.writeObjects_(self._recovery_items):
+                    raise RuntimeError("Could not recover clipboard after a cell check")
+                self._last_change_count = pb.changeCount()
+            # A newer copy supersedes the internal snapshot without a write.
+            self._recovery_items = None
+            self._recovery_revision = None
+            return True
+        except Exception:
+            logger.exception("Failed to recover internal clipboard content")
+            return False
+
     @contextmanager
     def suspended(self, *, blocking: bool = True):
         """Serialize internal pasteboard transactions without changing user ON/OFF."""
         if not self._clipboard_lock.acquire(blocking=blocking):
             raise BlockingIOError("Clipboard transaction is busy")
         try:
+            self._finish_pending_restore()
+            if self._recovery_items is not None:
+                raise BlockingIOError("Clipboard restoration is pending")
             self._suspensions += 1
             try:
                 yield
@@ -276,7 +321,8 @@ class ClipboardMonitor:
                 try:
                     with self._clipboard_lock:
                         self._finish_pending_restore()
-                        if self._enabled and not self._suspensions:
+                        if (self._enabled and not self._suspensions
+                                and self._recovery_items is None):
                             current_count = self._get_change_count()
                             if current_count != self._last_change_count:
                                 self._last_change_count = current_count
@@ -323,6 +369,9 @@ class ClipboardMonitor:
 
     def _capture_change(self, expected_revision: int | None = None) -> None:
         """Capture one stable revision while holding the transaction lock."""
+        self._finish_pending_restore()
+        if self._recovery_items is not None:
+            return
         if expected_revision is None:
             expected_revision = self._get_change_count()
         content = self._read_clipboard()
@@ -407,7 +456,7 @@ class ClipboardMonitor:
         """Called when user presses Cmd+V — start typing the staged content."""
         with self._clipboard_lock:
             self._finish_pending_restore()
-            if not self._enabled or self._suspensions:
+            if not self._enabled or self._suspensions or self._recovery_items is not None:
                 return
             # Cmd+V can arrive before the next polling interval after a new
             # copy. Only the empty revision we wrote belongs to this stage;

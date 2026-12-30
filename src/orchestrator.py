@@ -510,8 +510,12 @@ class Orchestrator:
                     # The clear itself can overlap a newer user copy. Only the
                     # revision returned by our clear belongs to this restore.
                     if pb.changeCount() == restore_revision:
-                        if saved_items and not pb.writeObjects_(saved_items):
-                            raise RuntimeError("Could not restore clipboard after a cell check")
+                        try:
+                            if saved_items and not pb.writeObjects_(saved_items):
+                                raise RuntimeError("Could not restore clipboard after a cell check")
+                        except Exception:
+                            self.clipboard_monitor.defer_internal_restore(saved_items, restore_revision)
+                            raise
                         self.clipboard_monitor.acknowledge_change(pb.changeCount())
 
     def _table_fill_pipeline(self, items: list[ClipboardContent], skip_columns: int = 1) -> None:
