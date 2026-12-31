@@ -395,7 +395,9 @@ class Orchestrator:
                 # Remove trailing row break if present
                 if self._table_queue and self._table_queue[-1].text == _ROW_BREAK:
                     self._table_queue.pop()
-            elif len(raw_lines) > 1:
+            elif raw_lines and (len(raw_lines) > 1 or raw_lines[0] != content.text):
+                # splitlines removes a final separator even for a single
+                # line. Keep it out of the cell just as for multiline copies.
                 for line in raw_lines:
                     if line.strip():
                         self._table_queue.append(ClipboardContent(text=line))
