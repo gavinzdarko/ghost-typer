@@ -385,7 +385,9 @@ class Orchestrator:
                 in_row_break = False
                 for line in raw_lines:
                     if line.strip() == "":
-                        if not in_row_break and self._table_queue:
+                        # Leading blanks belong to this copy, even when an
+                        # earlier copy has already populated the queue.
+                        if not in_row_break and items_added:
                             self._table_queue.append(ClipboardContent(text=_ROW_BREAK))
                         in_row_break = True
                     else:
